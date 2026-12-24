@@ -125,12 +125,21 @@ private struct SystemGateway: OSGateway {
     }
 
     func image(forKey key: String) -> CGImage? {
-        OSBackgroundDefaults.image(forKey: key, width: 320, height: 180).flatMap(makeImage)
+        // 写真より小さい寸法を渡すと、縮めた写真ではなく左下の切り取りが返る。
+        OSBackgroundDefaults.image(forKey: key, width: 8192, height: 8192).flatMap(makeThumbnail)
     }
 }
 
-func makeImage(from buffer: CVPixelBuffer) -> CGImage? {
+func makeThumbnail(from buffer: CVPixelBuffer) -> CGImage? {
     var image: CGImage?
     VTCreateCGImageFromCVPixelBuffer(buffer, options: nil, imageOut: &image)
-    return image
+    guard let image else { return nil }
+    let width = min(image.width, 320)
+    let height = max(image.height * width / image.width, 1)
+    let context = CGContext(
+        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+    context?.interpolationQuality = .high
+    context?.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+    return context?.makeImage()
 }

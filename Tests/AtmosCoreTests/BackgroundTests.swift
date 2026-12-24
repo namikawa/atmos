@@ -127,11 +127,26 @@ struct BackgroundTests {
         #expect(gateway.writes(to: .zoom).isEmpty)
     }
 
-    @Test func OSと同じ形式の画像をサムネイルに変換できる() throws {
+    @Test func OSと同じ形式で受け取った写真の全体をサムネイルに縮める() throws {
         var buffer: CVPixelBuffer?
-        CVPixelBufferCreate(nil, 320, 214, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, nil, &buffer)
+        CVPixelBufferCreate(nil, 1920, 1280, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, nil, &buffer)
         let source = try #require(buffer)
-        let image = try #require(makeImage(from: source))
-        #expect(image.width == 320 && image.height == 214)
+        CVPixelBufferLockBaseAddress(source, [])
+        let luma = try #require(CVPixelBufferGetBaseAddressOfPlane(source, 0))
+        let chroma = try #require(CVPixelBufferGetBaseAddressOfPlane(source, 1))
+        // 左半分を黒、右半分を白にする。
+        for y in 0..<1280 {
+            let row = luma + y * CVPixelBufferGetBytesPerRowOfPlane(source, 0)
+            memset(row, 16, 960)
+            memset(row + 960, 235, 960)
+        }
+        memset(chroma, 128, CVPixelBufferGetBytesPerRowOfPlane(source, 1) * 640)
+        CVPixelBufferUnlockBaseAddress(source, [])
+
+        let image = try #require(makeThumbnail(from: source))
+        #expect(image.width == 320 && image.height == 213)
+        let pixels = try #require(image.dataProvider?.data as Data?)
+        #expect(pixels[0] < 32)
+        #expect(pixels[319 * 4] > 223)
     }
 }
