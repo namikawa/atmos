@@ -43,8 +43,8 @@ struct MenuView: View {
                 }
             }
             Divider()
-            if model.mode == .paused && !model.allPhotosAssigned {
-                Text("残りの枠に写真を割り当ててください")
+            if model.mode == .paused && !model.requiredPhotosAssigned {
+                Text("昼と夜の空いている枠に写真を割り当ててください")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -53,10 +53,10 @@ struct MenuView: View {
                     Button("一時停止") { model.pause() }
                 } else {
                     Button("自動切替を開始") { model.enableAutoSwitch() }
-                        .disabled(!model.allPhotosAssigned)
+                        .disabled(!model.requiredPhotosAssigned)
                 }
                 Button("今すぐ反映") { model.applyNow() }
-                    .disabled(!model.allPhotosAssigned)
+                    .disabled(!model.requiredPhotosAssigned)
             }
             HStack {
                 Button("写真の割り当て…") {

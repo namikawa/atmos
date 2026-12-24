@@ -7,6 +7,7 @@ import Foundation
 final class FakeGateway: OSGateway, @unchecked Sendable {
     var values: [String: Any] = [:]
     var hasImage = true
+    var unavailablePhotos: Set<Data> = []
     /// 書いても値が変わらないキー。
     var stuckKeys: Set<String> = []
     var failsToErase = false
@@ -28,6 +29,7 @@ final class FakeGateway: OSGateway, @unchecked Sendable {
 
     func image(forKey key: String) -> CGImage? {
         guard hasImage, values[key] != nil else { return nil }
+        if let bookmark = values[key] as? Data, unavailablePhotos.contains(bookmark) { return nil }
         return CGContext(
             data: nil, width: 2, height: 1, bitsPerComponent: 8, bytesPerRow: 0,
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue

@@ -5,8 +5,8 @@ import Testing
 @testable import AtmosCore
 
 let completeAssignments = Dictionary(
-    uniqueKeysWithValues: Slot.allCases.map {
-        ($0, $0.rawValue.hasPrefix("day.") ? photo : otherPhoto)
+    uniqueKeysWithValues: Slot.allCases.filter { $0.timeOfDay != .evening }.map {
+        ($0, $0.timeOfDay == .day ? photo : otherPhoto)
     })
 
 struct TestWeather: WeatherFetching {
@@ -81,7 +81,7 @@ extension AppModelTests {
         await model.waitForSwitches()
 
         #expect(gateway.writes(to: .zoom) == (saved ? [otherPhoto] : []))
-        #expect(model.selection?.slot == (saved ? .nightCloudOrRain : nil))
+        #expect(model.selection?.slot == (saved ? Slot(.night, .cloudOrRain) : nil))
         #expect(model.selection?.usesSavedWeather == (saved ? true : nil))
         #expect(store.lastWeather?.succeededAt == (saved ? date("12:00:00") : nil))
         #expect(!model.jmaUnavailable)
@@ -100,7 +100,7 @@ extension AppModelTests {
         gateway.set(MeetingApp.zoom.rawValue, enabled: 1)
         let weather = ControlledWeather()
         var calls = weather.calls.makeAsyncIterator()
-        let clock = TestClock(date("17:54:59"))
+        let clock = TestClock(date("16:53:59"))
         let model = makeModel(completeAssignments, weather: weather, now: { clock.now })
 
         if startup { model.start() } else { model.wake() }
@@ -108,12 +108,12 @@ extension AppModelTests {
         #expect(call.waitsForConnectivity)
         #expect(gateway.writes(to: .zoom) == (saved ? [photo] : []))
         #expect(model.selection?.usesSavedWeather == (saved ? true : nil))
-        clock.now = date("17:55:00")
-        call.finish(succeeds ? .snow : nil, at: date("17:55:00"))
+        clock.now = date("16:54:00")
+        call.finish(succeeds ? .snow : nil, at: date("16:54:00"))
         await model.waitForSwitches()
 
         #expect(gateway.writes(to: .zoom) == ((saved ? [photo] : []) + (succeeds ? [otherPhoto] : [])))
-        #expect(model.selection?.slot == (succeeds ? .nightSnow : saved ? .dayClear : nil))
+        #expect(model.selection?.slot == (succeeds ? Slot(.night, .snow) : saved ? Slot(.day, .clear) : nil))
         #expect(store.lastWeather?.kind == (succeeds ? .snow : saved ? .clear : nil))
     }
 
@@ -152,7 +152,7 @@ extension AppModelTests {
         second.finish(.snow)
         await model.waitForSwitches()
         #expect(weather.count == 2)
-        #expect(model.selection?.slot == .daySnow)
+        #expect(model.selection?.slot == Slot(.day, .snow))
     }
 
     @Test func 結果を一件ずつ表示し停止後の書き込みとやり直しを取り消す() async throws {
@@ -264,10 +264,10 @@ extension AppModelTests {
         let thumbnail = try #require(model.selection?.thumbnail)
 
         gateway.set(photoBooth, enabled: 1, bookmark: otherPhoto)
-        await model.capture(for: .dayClear)
+        await model.capture(for: Slot(.day, .clear))
         model.confirmCandidate()
-        #expect(model.bookmarks[.dayClear] == otherPhoto)
-        #expect(model.thumbnails[.dayClear] !== thumbnail)
+        #expect(model.bookmarks[Slot(.day, .clear)] == otherPhoto)
+        #expect(model.thumbnails[Slot(.day, .clear)] !== thumbnail)
         #expect(model.selection?.thumbnail === thumbnail)
 
         try #require(await calls.next()).finish(.clear)
@@ -275,11 +275,94 @@ extension AppModelTests {
         #expect(model.selection?.thumbnail !== thumbnail)
     }
 
+    @Test func 自動切替中に夕方を空に戻すと一度切り替えて昼の写真を使う() async throws {
+        let evening = Slot(.evening, .clear)
+        var bookmarks = completeAssignments
+        bookmarks[evening] = otherPhoto
+        gateway.set(MeetingApp.zoom.rawValue, enabled: 1)
+        let weather = ControlledWeather()
+        var calls = weather.calls.makeAsyncIterator()
+        let time = date("15:25:00")
+        let model = makeModel(bookmarks, weather: weather, now: { time })
+        model.enableAutoSwitch()
+        try #require(await calls.next()).finish(.clear, at: time)
+        await model.waitForSwitches()
+        let thumbnail = try #require(model.selection?.thumbnail)
+        #expect(model.selection?.slot == evening)
+
+        model.clearEveningPhoto(for: evening)
+        let call = try #require(await calls.next())
+        #expect(!call.waitsForConnectivity)
+        #expect(model.selection?.slot == evening)
+        #expect(model.selection?.thumbnail === thumbnail)
+        call.finish(.clear, at: time)
+        await model.waitForSwitches()
+
+        #expect(weather.count == 2)
+        #expect(gateway.writes(to: .zoom) == [otherPhoto, photo])
+        #expect(model.selection?.slot == Slot(.day, .clear))
+    }
+
+    @Test func 従来の六枠と保存した天気で起動すると取得を待たず夕方に昼の写真を使う() async throws {
+        defaults.set([
+            "day.clear": otherPhoto, "day.cloudOrRain": photo, "day.snow": otherPhoto,
+            "night.clear": otherPhoto, "night.cloudOrRain": otherPhoto, "night.snow": otherPhoto,
+        ], forKey: "bookmarks")
+        defaults.set("auto", forKey: "mode")
+        defaults.set(["kind": "cloudOrRain", "succeededAt": date("15:20:00")] as [String: Any], forKey: "lastWeather")
+        gateway.set(MeetingApp.zoom.rawValue, enabled: 1)
+        let weather = ControlledWeather()
+        var calls = weather.calls.makeAsyncIterator()
+        let settings = BackgroundSettings(appIdentifier: testAppIdentifier, gateway: gateway)
+        let model = AppModel(settings: settings, defaults: defaults, weatherClient: weather, now: { date("15:25:00") })
+
+        model.start()
+        let call = try #require(await calls.next())
+        #expect(call.waitsForConnectivity)
+        #expect(model.mode == .auto)
+        #expect(model.requiredPhotosAssigned)
+        #expect(gateway.writes(to: .zoom) == [photo])
+        #expect(model.selection?.slot == Slot(.day, .cloudOrRain))
+        #expect(model.selection?.usesSavedWeather == true)
+        #expect(!model.hasWarning)
+        #expect(model.nextScheduledAt == date("15:55:00"))
+        call.finish(.cloud, at: date("15:25:00"))
+        await model.waitForSwitches()
+        #expect(gateway.writes(to: .zoom) == [photo])
+    }
+
+    @Test(arguments: [false, true])
+    func 復帰時に保存値か取得結果の片方が使えなくても使える写真を適用する(savedUsable: Bool) async throws {
+        let time = date("15:25:00")
+        let store = AssignmentStore(defaults: defaults)
+        store.mode = .auto
+        store.lastWeather = .init(kind: savedUsable ? .cloudOrRain : .clear, succeededAt: time)
+        let evening = Slot(.evening, .clear)
+        var bookmarks = completeAssignments
+        bookmarks[evening] = otherPhoto
+        gateway.unavailablePhotos = [otherPhoto]
+        gateway.set(MeetingApp.zoom.rawValue, enabled: 1)
+        let weather = ControlledWeather()
+        var calls = weather.calls.makeAsyncIterator()
+        let model = makeModel(bookmarks, weather: weather, now: { time })
+
+        model.wake()
+        let call = try #require(await calls.next())
+        #expect(gateway.writes(to: .zoom) == (savedUsable ? [photo] : []))
+        call.finish(savedUsable ? .clear : .cloud, at: time)
+        await model.waitForSwitches()
+
+        #expect(gateway.writes(to: .zoom) == [photo])
+        #expect(model.selection?.slot == Slot(.day, .cloudOrRain))
+        #expect(model.selection?.usesSavedWeather == savedUsable)
+        #expect(model.unusableSlots == [evening])
+    }
+
     @Test func モードと天気を復元し壊れた設定は無いものとする() {
         let store = AssignmentStore(defaults: defaults)
         store.mode = .auto
         store.lastWeather = .init(kind: .snow, succeededAt: date("12:00:00"))
-        let model = makeModel([.dayClear: photo])
+        let model = makeModel([Slot(.day, .clear): photo])
         #expect(model.mode == .auto)
         #expect(store.lastWeather == .init(kind: .snow, succeededAt: date("12:00:00")))
 
@@ -292,7 +375,7 @@ extension AppModelTests {
             defaults.set(value, forKey: "lastWeather")
             #expect(store.lastWeather == nil)
         }
-        #expect(makeModel([.dayClear: photo, .daySnow: Data()]).mode == .paused)
-        #expect(store.load() == [.dayClear: photo])
+        #expect(makeModel([Slot(.day, .clear): photo, Slot(.day, .snow): Data()]).mode == .paused)
+        #expect(store.load() == [Slot(.day, .clear): photo])
     }
 }

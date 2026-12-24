@@ -1,19 +1,28 @@
-public enum Slot: String, CaseIterable, Sendable {
-    case dayClear = "day.clear"
-    case dayCloudOrRain = "day.cloudOrRain"
-    case daySnow = "day.snow"
-    case nightClear = "night.clear"
-    case nightCloudOrRain = "night.cloudOrRain"
-    case nightSnow = "night.snow"
+public enum TimeOfDay: String, CaseIterable, Sendable {
+    case day, evening, night
 
     public var name: String {
         switch self {
-        case .dayClear: "昼・晴れ"
-        case .dayCloudOrRain: "昼・曇り/雨"
-        case .daySnow: "昼・雪"
-        case .nightClear: "夜・晴れ"
-        case .nightCloudOrRain: "夜・曇り/雨"
-        case .nightSnow: "夜・雪"
+        case .day: "昼"
+        case .evening: "夕方"
+        case .night: "夜"
         }
     }
+}
+
+public struct Slot: Hashable, CaseIterable, Sendable {
+    public let timeOfDay: TimeOfDay
+    public let weather: WeatherKind
+
+    public init(_ timeOfDay: TimeOfDay, _ weather: WeatherKind) {
+        self.timeOfDay = timeOfDay
+        self.weather = weather
+    }
+
+    public static let allCases = TimeOfDay.allCases.flatMap { time in
+        WeatherKind.allCases.map { Slot(time, $0) }
+    }
+
+    var rawValue: String { "\(timeOfDay.rawValue).\(weather.rawValue)" }
+    public var name: String { "\(timeOfDay.name)・\(weather.slotName)" }
 }

@@ -73,7 +73,9 @@ public final class AppModel {
         warningTime = now()
     }
 
-    public var allPhotosAssigned: Bool { bookmarks.count == Slot.allCases.count }
+    public var requiredPhotosAssigned: Bool {
+        Slot.allCases.allSatisfy { $0.timeOfDay == .evening || isAssigned($0) }
+    }
     public var weatherUnavailable: Bool { finishedWeatherFetch && lastWeather == nil }
     private var weatherExpiresAt: Date? { lastWeather?.succeededAt.addingTimeInterval(2 * 3600) }
 
@@ -81,7 +83,7 @@ public final class AppModel {
         var messages = Slot.allCases.filter { unusableSlots.contains($0) }
             .map { "\($0.name)の写真を取得できません。割り当て直してください" }
         if mode == .auto {
-            if !allPhotosAssigned { messages.append("残りの枠に写真を割り当ててください") }
+            if !requiredPhotosAssigned { messages.append("昼と夜の空いている枠に写真を割り当ててください") }
             if weatherUnavailable {
                 messages.append("天気を一度も取得できていません")
             } else if let weatherExpiresAt, warningTime >= weatherExpiresAt {
@@ -115,7 +117,7 @@ public final class AppModel {
     }
 
     public func enableAutoSwitch() {
-        guard mode == .paused, allPhotosAssigned else { return }
+        guard mode == .paused, requiredPhotosAssigned else { return }
         mode = .auto
         store.mode = mode
         finishedWeatherFetch = false
@@ -133,7 +135,7 @@ public final class AppModel {
     }
 
     public func applyNow() {
-        guard allPhotosAssigned else { return }
+        guard requiredPhotosAssigned else { return }
         request(.init())
     }
 
@@ -275,10 +277,21 @@ public final class AppModel {
         candidate = nil
     }
 
+    public func clearEveningPhoto(for slot: Slot) {
+        guard slot.timeOfDay == .evening, bookmarks.removeValue(forKey: slot) != nil else { return }
+        store.save(bookmarks)
+        thumbnails[slot] = nil
+        unusableSlots.remove(slot)
+        if captureNotice?.slot == slot { captureNotice = nil }
+        if mode == .auto { request(.init()) }
+    }
+
     private func apply(
         _ weather: SavedWeather, at time: Date, saved: Bool, permission: SwitchPermission
     ) async {
-        let slot = SwitchTime.slot(for: weather.kind, at: time)
+        let preferred = SwitchTime.slot(for: weather.kind, at: time)
+        let slot = preferred.timeOfDay == .evening && !isAssigned(preferred)
+            ? Slot(.day, weather.kind) : preferred
         guard let bookmark = bookmarks[slot] else { return }
         waitingForOS = true
         defer { waitingForOS = false }

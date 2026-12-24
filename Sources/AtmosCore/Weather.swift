@@ -1,6 +1,6 @@
 import Foundation
 
-public enum WeatherKind: String, Sendable {
+public enum WeatherKind: String, CaseIterable, Sendable {
     case clear, cloudOrRain, snow
 
     public var name: String {
@@ -10,6 +10,8 @@ public enum WeatherKind: String, Sendable {
         case .snow: "雪"
         }
     }
+
+    public var slotName: String { self == .cloudOrRain ? "曇り/雨" : name }
 }
 
 struct SavedWeather: Equatable, Sendable {
@@ -24,20 +26,24 @@ enum SwitchTime {
         return calendar
     }()
 
+    // 国立天文台の東京の日の入り時刻（2026 年）の月ごとの中央値。1 分未満は切り捨て。
+    private static let sunsets = [
+        (16, 52), (17, 21), (17, 49), (18, 14), (18, 40), (18, 58),
+        (18, 57), (18, 30), (17, 48), (17, 5), (16, 34), (16, 29),
+    ]
+
     static func selection(at now: Date, scheduledAt: Date? = nil) -> Date {
         max(now, scheduledAt ?? now).addingTimeInterval(5 * 60)
     }
 
     static func slot(for weather: WeatherKind, at selection: Date) -> Slot {
-        let day = (6..<18).contains(tokyo.component(.hour, from: selection))
-        return switch (day, weather) {
-        case (true, .clear): .dayClear
-        case (true, .cloudOrRain): .dayCloudOrRain
-        case (true, .snow): .daySnow
-        case (false, .clear): .nightClear
-        case (false, .cloudOrRain): .nightCloudOrRain
-        case (false, .snow): .nightSnow
-        }
+        let parts = tokyo.dateComponents([.month, .hour, .minute], from: selection)
+        let (hour, minute) = sunsets[parts.month! - 1]
+        let sunset = hour * 60 + minute
+        let time = parts.hour! * 60 + parts.minute!
+        if time < 6 * 60 || time >= sunset + 30 { return Slot(.night, weather) }
+        if time >= sunset - 60 { return Slot(.evening, weather) }
+        return Slot(.day, weather)
     }
 
     static func next(after now: Date) -> Date {
