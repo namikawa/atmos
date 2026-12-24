@@ -27,12 +27,14 @@ public final class AppModel {
     public private(set) var results: [MeetingApp: AppResult] = [:]
 
     public private(set) var isCapturing = false
+    public private(set) var registeringSlot: Slot?
     public private(set) var candidate: Candidate?
     public private(set) var captureNotice: (slot: Slot, message: String)?
 
     private(set) var bookmarks: [Slot: Data]
     private let store: AssignmentStore
     private let service: BackgroundService
+    private let registration: BackgroundRegistration
     private let weatherClient: any WeatherFetching
     private let now: @Sendable () -> Date
     private let tracksClock: Bool
@@ -59,11 +61,13 @@ public final class AppModel {
 
     init(
         settings: BackgroundSettings, defaults: UserDefaults, weatherClient: any WeatherFetching,
-        now: @escaping @Sendable () -> Date = { .now }, tracksClock: Bool = false
+        now: @escaping @Sendable () -> Date = { .now }, tracksClock: Bool = false,
+        registration: BackgroundRegistration = .system
     ) {
         let store = AssignmentStore(defaults: defaults)
         self.store = store
         service = BackgroundService(settings: settings)
+        self.registration = registration
         self.weatherClient = weatherClient
         self.now = now
         self.tracksClock = tracksClock
@@ -249,11 +253,8 @@ public final class AppModel {
     }
 
     public func capture(for slot: Slot) async {
-        guard !isCapturing else { return }
-        isCapturing = true
+        guard beginCapture() else { return }
         defer { isCapturing = false }
-        candidate = nil
-        captureNotice = nil
         switch await onOSQueue({ $0.capture() }) {
         case .candidate(let bookmark, let thumbnail):
             candidate = Candidate(slot: slot, thumbnail: thumbnail, bookmark: bookmark)
@@ -264,12 +265,69 @@ public final class AppModel {
         }
     }
 
+    public func registerPhoto(
+        for slot: Slot, chooseImage: @MainActor () async -> URL?, chooseFolder: @MainActor (URL) async -> URL?
+    ) async {
+        guard beginCapture() else { return }
+        defer {
+            registeringSlot = nil
+            isCapturing = false
+        }
+        guard await registration.checkAvailability() else {
+            captureNotice = (slot, "この Mac では画像ファイルを直接登録できません。Photo Booth から取り込んでください。")
+            return
+        }
+        guard let image = await chooseImage() else { return }
+        let folderNotice = "写真の保管フォルダを使えません。もう一度画像を選び、フォルダの窓ではそのまま「許可」を押すか、Photo Booth から取り込んでください。"
+        let photoNotice = "この写真を割り当てられません。別の画像を選ぶか、Photo Booth から取り込んでください。"
+        var endAccess: (@Sendable () -> Void)?
+        if let saved = store.backgroundFolderBookmark {
+            endAccess = await registration.restoreAccess(saved)
+        }
+        if endAccess == nil {
+            store.backgroundFolderBookmark = nil
+            guard let folder = await chooseFolder(registration.folder) else { return }
+            guard registration.matchesFolder(folder) else {
+                captureNotice = (slot, folderNotice)
+                return
+            }
+            store.backgroundFolderBookmark = await registration.bookmark(for: folder)
+        }
+
+        registeringSlot = slot
+        switch await registration.register(image, endAccess: endAccess) {
+        case .success(let bookmark):
+            guard let thumbnail = await onOSQueue({ $0.verify(bookmark) }) else {
+                captureNotice = (slot, photoNotice)
+                return
+            }
+            assign(slot, bookmark: bookmark, thumbnail: thumbnail)
+        case .failure(.folderUnavailable):
+            store.backgroundFolderBookmark = nil
+            captureNotice = (slot, folderNotice)
+        case .failure(.photoUnavailable):
+            captureNotice = (slot, photoNotice)
+        }
+    }
+
+    private func beginCapture() -> Bool {
+        guard !isCapturing else { return false }
+        isCapturing = true
+        candidate = nil
+        captureNotice = nil
+        return true
+    }
+
     public func confirmCandidate() {
         guard let candidate else { return }
         self.candidate = nil
-        bookmarks[candidate.slot] = candidate.bookmark
+        assign(candidate.slot, bookmark: candidate.bookmark, thumbnail: candidate.thumbnail)
+    }
+
+    private func assign(_ slot: Slot, bookmark: Data, thumbnail: CGImage) {
+        bookmarks[slot] = bookmark
         store.save(bookmarks)
-        update(candidate.slot, checked: candidate.bookmark, thumbnail: candidate.thumbnail)
+        update(slot, checked: bookmark, thumbnail: thumbnail)
         if mode == .auto { request(.init()) }
     }
 
@@ -278,7 +336,7 @@ public final class AppModel {
     }
 
     public func clearEveningPhoto(for slot: Slot) {
-        guard slot.timeOfDay == .evening, bookmarks.removeValue(forKey: slot) != nil else { return }
+        guard !isCapturing, slot.timeOfDay == .evening, bookmarks.removeValue(forKey: slot) != nil else { return }
         store.save(bookmarks)
         thumbnails[slot] = nil
         unusableSlots.remove(slot)

@@ -25,4 +25,15 @@ NS_ASSUME_NONNULL_BEGIN
 
 @end
 
+/// 画像ファイルを macOS の「背景」に登録する、非公開の Portrait.framework の窓口。
+/// 登録は写真の保管フォルダを開くので、利用者の許可を得てから呼ぶ。
+@interface OSBackgroundRegistration : NSObject
+
++ (BOOL)isAvailable;
+/// 登録した写真の URL を返す。同じ画像が登録済みなら、その写真の URL を返す。
++ (void)registerImage:(NSURL *)image
+    completionHandler:(void (^ NS_SWIFT_SENDABLE)(NSURL * _Nullable, NSError * _Nullable))completion;
+
+@end
+
 NS_ASSUME_NONNULL_END

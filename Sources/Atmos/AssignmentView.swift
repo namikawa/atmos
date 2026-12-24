@@ -1,6 +1,7 @@
 import AppKit
 import AtmosCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct AssignmentView: View {
     static let windowID = "assignments"
@@ -11,9 +12,9 @@ struct AssignmentView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(
                 """
-                1. Photo Booth を開き、画面右上に出るカメラのアイコンを押す
-                2. 「背景」をオンにし、横の小さな画像を押して写真を選ぶ（手元の画像ファイルもここで追加できます）
-                3. 割り当てる枠の「今の写真を記憶」を押し、写真を確かめて「確定」を押す
+                枠の「写真を選ぶ」から写真を割り当てます。
+                ・画像ファイルを選ぶ…: 手元の画像を macOS の「背景」に登録して割り当てます。初回だけ、写真の保管フォルダの許可が必要です。
+                ・Photo Booth の今の写真: Photo Booth を開き、画面右上のカメラのアイコンから「背景」をオンにして、写真を選んでおきます。
                 """
             )
             .fixedSize(horizontal: false, vertical: true)
@@ -74,6 +75,8 @@ private struct SlotCell: View {
             Group {
                 if candidate != nil {
                     Text("この写真を割り当てますか？")
+                } else if model.registeringSlot == slot {
+                    Text("登録中…")
                 } else if model.unusableSlots.contains(slot) {
                     WarningLabel(text: "写真を取得できません")
                 } else if !assigned {
@@ -94,14 +97,49 @@ private struct SlotCell: View {
                             .buttonStyle(.borderedProminent)
                     }
                 } else {
-                    Button("今の写真を記憶") { Task { await model.capture(for: slot) } }
-                        .disabled(model.isCapturing)
+                    Menu("写真を選ぶ") {
+                        Button("画像ファイルを選ぶ…") {
+                            guard let window = NSApp.keyWindow ?? NSApp.mainWindow else { return }
+                            Task {
+                                await model.registerPhoto(
+                                    for: slot,
+                                    chooseImage: { await choosePhoto(in: window, for: slot) },
+                                    chooseFolder: { await choosePhoto(in: window, for: slot, folder: $0) })
+                            }
+                        }
+                        Button("Photo Booth の今の写真") { Task { await model.capture(for: slot) } }
+                    }
+                    .disabled(model.isCapturing)
                 }
             }
             .frame(height: 26)
         }
         .frame(width: 152)
     }
+}
+
+@MainActor
+private func choosePhoto(in window: NSWindow, for slot: Slot, folder: URL? = nil) async -> URL? {
+    guard window.isVisible else { return nil }
+    let panel = NSOpenPanel()
+    panel.allowsMultipleSelection = false
+    panel.canChooseFiles = folder == nil
+    panel.canChooseDirectories = folder != nil
+    panel.canCreateDirectories = false
+    if let folder {
+        panel.identifier = NSUserInterfaceItemIdentifier("background-folder")
+        panel.directoryURL = folder
+        panel.prompt = "許可"
+        panel.message = "写真の保管フォルダを使えるようにします。このまま「許可」を押してください。"
+    } else {
+        panel.identifier = NSUserInterfaceItemIdentifier("background-image")
+        panel.allowedContentTypes = [.image]
+        panel.prompt = "登録して割り当てる"
+        panel.message = "「\(slot.name)」に割り当てる画像を選んでください。登録した写真は、枠から外しても macOS の「背景」に残ります。"
+    }
+    let response = await panel.beginSheetModal(for: window)
+    panel.orderOut(nil)
+    return response == .OK ? panel.url : nil
 }
 
 struct Thumbnail: View {
