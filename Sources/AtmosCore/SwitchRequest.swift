@@ -1,0 +1,28 @@
+import Foundation
+import Synchronization
+
+public enum SwitchMode: String {
+    case paused, auto
+}
+
+struct SwitchRequest {
+    var scheduledAt: Date?
+    var useSavedFirst = false
+    var checkAtStartup = false
+
+    mutating func merge(_ newer: Self) {
+        scheduledAt = newer.scheduledAt
+        useSavedFirst = useSavedFirst || newer.useSavedFirst
+        checkAtStartup = checkAtStartup || newer.checkAtStartup
+    }
+}
+
+final class SwitchPermission: Sendable {
+    private let allowed = Mutex(true)
+
+    var mayWrite: Bool { allowed.withLock { $0 } }
+
+    func stop() {
+        allowed.withLock { $0 = false }
+    }
+}

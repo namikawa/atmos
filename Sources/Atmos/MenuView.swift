@@ -11,18 +11,31 @@ struct MenuView: View {
             if let reason = model.unavailableReason {
                 WarningLabel(text: reason)
             }
-            ForEach(Slot.allCases, id: \.self) { slot in
-                SlotRow(model: model, slot: slot) {
-                    Button("適用") { Task { await model.apply(slot) } }
-                        .disabled(!model.isAssigned(slot) || model.isApplying)
+            Text(model.mode == .auto ? "自動切替中" : "一時停止中")
+            if let selection = model.selection {
+                HStack {
+                    Thumbnail(image: selection.thumbnail)
+                    VStack(alignment: .leading) {
+                        Text(selection.slot.name)
+                        Text("\(selection.usesSavedWeather ? "前回の天気" : "天気")  \(selection.weather.name)")
+                        Text("\(selection.succeededAt.formatted(date: .abbreviated, time: .shortened)) 取得")
+                    }
                 }
             }
+            if model.weatherUnavailable && model.mode == .paused {
+                Text("天気を取得できません").foregroundStyle(.secondary)
+            }
+            if model.jmaUnavailable {
+                Text("気象庁の予報を利用できません").foregroundStyle(.secondary)
+            }
+            ForEach(model.warningMessages, id: \.self) { WarningLabel(text: $0) }
             Divider()
             Grid(alignment: .leadingFirstTextBaseline, verticalSpacing: 4) {
                 ForEach(MeetingApp.allCases, id: \.self) { app in
                     GridRow {
                         Text(app.name)
                         Text(model.results[app]?.status.text ?? "")
+                            .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         Text(model.results[app]?.checkedAt.formatted(date: .omitted, time: .shortened) ?? "")
                             .foregroundStyle(.secondary)
@@ -30,6 +43,21 @@ struct MenuView: View {
                 }
             }
             Divider()
+            if model.mode == .paused && !model.allPhotosAssigned {
+                Text("残りの枠に写真を割り当ててください")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            HStack {
+                if model.mode == .auto {
+                    Button("一時停止") { model.pause() }
+                } else {
+                    Button("自動切替を開始") { model.enableAutoSwitch() }
+                        .disabled(!model.allPhotosAssigned)
+                }
+                Button("今すぐ反映") { model.applyNow() }
+                    .disabled(!model.allPhotosAssigned)
+            }
             HStack {
                 Button("写真の割り当て…") {
                     openWindow(id: AssignmentView.windowID)
@@ -40,6 +68,16 @@ struct MenuView: View {
                 Spacer()
                 Button("終了") { NSApp.terminate(nil) }
             }
+            VStack(alignment: .leading) {
+                Text("天気は 3 区分に加工")
+                HStack(spacing: 6) {
+                    Link("Open-Meteo", destination: URL(string: "https://open-meteo.com/")!)
+                    Link("CC BY 4.0", destination: URL(string: "https://creativecommons.org/licenses/by/4.0/")!)
+                    Link("気象庁", destination: URL(string: "https://www.jma.go.jp/")!)
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
         }
         .padding()
         .frame(width: 340)

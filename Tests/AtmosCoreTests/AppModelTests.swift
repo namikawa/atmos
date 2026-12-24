@@ -19,10 +19,13 @@ final class AppModelTests {
         try? FileManager.default.removeItem(at: directory)
     }
 
-    func makeModel(_ bookmarks: [Slot: Data] = [:]) -> AppModel {
+    func makeModel(
+        _ bookmarks: [Slot: Data] = [:], weather: any WeatherFetching = TestWeather(),
+        now: @escaping @Sendable () -> Date = { date("12:00:00") }
+    ) -> AppModel {
         AssignmentStore(defaults: defaults).save(bookmarks)
         let settings = BackgroundSettings(appIdentifier: testAppIdentifier, gateway: gateway)
-        return AppModel(settings: settings, defaults: defaults)
+        return AppModel(settings: settings, defaults: defaults, weatherClient: weather, now: now)
     }
 
     @Test func 割り当てはバイト列のまま保存し未設定の枠は省く() {
@@ -85,7 +88,8 @@ final class AppModelTests {
             gateway.set(app.rawValue, enabled: 1, bookmark: otherPhoto)
         }
         let model = makeModel([.dayClear: photo, .nightSnow: otherPhoto])
-        await model.start()
+        model.start()
+        await model.waitForSwitches()
         #expect(Set(model.thumbnails.keys) == [.dayClear, .nightSnow])
         #expect(gateway.writes.map(\.data) == [photo, nil, otherPhoto, nil])
         #expect(gateway.writes.allSatisfy { $0.key == probeKey })
@@ -95,22 +99,39 @@ final class AppModelTests {
         for app in MeetingApp.allCases {
             gateway.set(app.rawValue, enabled: 1, bookmark: otherPhoto)
         }
-        let model = makeModel([.daySnow: photo])
+        let model = makeModel(completeAssignments, weather: TestWeather(current: .snow))
         gateway.hasImage = false
-        await model.apply(.daySnow)
+        model.applyNow()
+        await model.waitForSwitches()
         #expect(model.unusableSlots == [.daySnow])
         #expect(model.results.isEmpty)
         #expect(gateway.writes.allSatisfy { $0.key == probeKey })
 
         gateway.hasImage = true
-        await model.apply(.daySnow)
+        model.applyNow()
+        await model.waitForSwitches()
         #expect(model.unusableSlots.isEmpty)
         #expect(model.results.count == 4)
     }
 
-    @Test func 未割り当ての枠は適用できない() async {
-        let model = makeModel()
-        await model.apply(.dayClear)
+    @Test func 枠がそろうまで自動切替も今すぐ反映もできない() async {
+        let model = makeModel([.dayClear: photo])
+        model.enableAutoSwitch()
+        model.applyNow()
+        await model.waitForSwitches()
+        #expect(model.mode == .paused)
         #expect(gateway.writes.isEmpty)
+    }
+
+    @Test func 自動切替中に空いた枠があれば警告する() {
+        let store = AssignmentStore(defaults: defaults)
+        store.mode = .auto
+        #expect(!makeModel(completeAssignments).hasWarning)
+
+        let model = makeModel([.dayClear: photo])
+        #expect(model.warningMessages == ["残りの枠に写真を割り当ててください"])
+        #expect(model.hasWarning)
+        model.pause()
+        #expect(!model.hasWarning)
     }
 }

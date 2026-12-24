@@ -49,23 +49,17 @@ struct BackgroundService: Sendable {
         }
     }
 
-    /// 写真を取得できなければ、どのアプリにも触れず、結果は空になる。
-    func apply(_ bookmark: Data) -> (thumbnail: CGImage?, results: [MeetingApp: AppResult]) {
-        guard let thumbnail = verify(bookmark) else { return (nil, [:]) }
-        var results: [MeetingApp: AppResult] = [:]
-        for app in MeetingApp.allCases {
-            let status = apply(bookmark, to: app)
-            results[app] = AppResult(status: status, checkedAt: .now)
-        }
-        return (thumbnail, results)
-    }
-
-    private func apply(_ bookmark: Data, to app: MeetingApp) -> AppResult.Status {
+    func apply(
+        _ bookmark: Data, to app: MeetingApp, mayWrite: () -> Bool
+    ) -> AppResult.Status? {
+        guard mayWrite() else { return nil }
         do {
             guard let isEnabled = try settings.isEnabled(app.rawValue) else { return .notConfigured }
             guard isEnabled else { return .off }
             let key = SettingKey.bookmark(app.rawValue)
             if try settings.bookmark(forKey: key) == bookmark { return .applied }
+            // 読み取りの応答待ちに一時停止が選ばれることがある。
+            guard mayWrite() else { return nil }
             try settings.write(bookmark, forKey: key)
             return try settings.bookmark(forKey: key) == bookmark
                 ? .applied : .failed("書き込んだ写真が反映されていません")

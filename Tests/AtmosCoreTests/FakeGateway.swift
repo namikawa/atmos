@@ -3,18 +3,22 @@ import Foundation
 
 @testable import AtmosCore
 
-/// OS の窓口の偽物。テストは処理の完了を待ってから次を呼ぶので、同時には触られない。
+/// OS の窓口の偽物。状態の変更は処理の合間に行う。
 final class FakeGateway: OSGateway, @unchecked Sendable {
     var values: [String: Any] = [:]
     var hasImage = true
     /// 書いても値が変わらないキー。
     var stuckKeys: Set<String> = []
     var failsToErase = false
+    var beforeRead: (@Sendable (String) -> Void)?
     private(set) var writes: [(key: String, data: Data?)] = []
 
     func checkAvailability() throws {}
 
-    func value(forKey key: String) throws -> Any? { values[key] }
+    func value(forKey key: String) throws -> Any? {
+        beforeRead?(key)
+        return values[key]
+    }
 
     func write(_ data: Data?, forKey key: String) throws {
         writes.append((key, data))

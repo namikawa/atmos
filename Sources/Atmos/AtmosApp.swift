@@ -18,12 +18,23 @@ struct AtmosApp: App {
 
         let model = AppModel(appIdentifier: identifier)
         self.model = model
-        Task { await model.start() }
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { model.wake() }
+        }
+        NotificationCenter.default.addObserver(forName: .NSSystemClockDidChange, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { model.clockChanged() }
+        }
+        model.start()
     }
 
     var body: some Scene {
-        MenuBarExtra("Atmos", systemImage: "photo.on.rectangle") {
+        let icon = model.hasWarning ? "exclamationmark.triangle.fill" : "photo.on.rectangle"
+        MenuBarExtra {
             MenuView(model: model)
+        } label: {
+            Label("Atmos", systemImage: icon)
         }
         .menuBarExtraStyle(.window)
 

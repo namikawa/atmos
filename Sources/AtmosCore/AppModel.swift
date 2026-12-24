@@ -10,11 +10,21 @@ public final class AppModel {
         let bookmark: Data
     }
 
+    public struct Selection {
+        public let slot: Slot
+        public let thumbnail: CGImage
+        public let weather: WeatherKind
+        public let succeededAt: Date
+        public let usesSavedWeather: Bool
+    }
+
     public private(set) var unavailableReason: String?
+    public private(set) var mode: SwitchMode
+    public private(set) var selection: Selection?
+    public private(set) var jmaUnavailable = false
     public private(set) var thumbnails: [Slot: CGImage] = [:]
     public private(set) var unusableSlots: Set<Slot> = []
     public private(set) var results: [MeetingApp: AppResult] = [:]
-    public private(set) var isApplying = false
 
     public private(set) var isCapturing = false
     public private(set) var candidate: Candidate?
@@ -23,33 +33,209 @@ public final class AppModel {
     private(set) var bookmarks: [Slot: Data]
     private let store: AssignmentStore
     private let service: BackgroundService
+    private let weatherClient: any WeatherFetching
+    private let now: @Sendable () -> Date
+    private let tracksClock: Bool
+    private var lastWeather: SavedWeather?
+    private var finishedWeatherFetch = false
+    private var warningTime: Date
+    @ObservationIgnored private var waitingForOS = false
+    private var missedSwitchWhileWaitingForOS = false
+
+    @ObservationIgnored private var switchTask: Task<Void, Never>?
+    @ObservationIgnored private var pending: SwitchRequest?
+    @ObservationIgnored private var permission: SwitchPermission?
+    @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored private(set) var nextScheduledAt: Date?
+
     private let osQueue = DispatchQueue(
         label: "atmos.os-settings", qos: .userInitiated, autoreleaseFrequency: .workItem)
 
     public convenience init(appIdentifier: String) {
-        self.init(settings: BackgroundSettings(appIdentifier: appIdentifier), defaults: .standard)
+        self.init(
+            settings: BackgroundSettings(appIdentifier: appIdentifier), defaults: .standard,
+            weatherClient: WeatherClient(), tracksClock: true)
     }
 
-    init(settings: BackgroundSettings, defaults: UserDefaults) {
-        store = AssignmentStore(defaults: defaults)
+    init(
+        settings: BackgroundSettings, defaults: UserDefaults, weatherClient: any WeatherFetching,
+        now: @escaping @Sendable () -> Date = { .now }, tracksClock: Bool = false
+    ) {
+        let store = AssignmentStore(defaults: defaults)
+        self.store = store
         service = BackgroundService(settings: settings)
+        self.weatherClient = weatherClient
+        self.now = now
+        self.tracksClock = tracksClock
         bookmarks = store.load()
+        mode = store.mode
+        lastWeather = store.lastWeather
+        warningTime = now()
+    }
+
+    public var allPhotosAssigned: Bool { bookmarks.count == Slot.allCases.count }
+    public var weatherUnavailable: Bool { finishedWeatherFetch && lastWeather == nil }
+    private var weatherExpiresAt: Date? { lastWeather?.succeededAt.addingTimeInterval(2 * 3600) }
+
+    public var warningMessages: [String] {
+        var messages = Slot.allCases.filter { unusableSlots.contains($0) }
+            .map { "\($0.name)の写真を取得できません。割り当て直してください" }
+        if mode == .auto {
+            if !allPhotosAssigned { messages.append("残りの枠に写真を割り当ててください") }
+            if weatherUnavailable {
+                messages.append("天気を一度も取得できていません")
+            } else if let weatherExpiresAt, warningTime >= weatherExpiresAt {
+                messages.append("天気を最後に取得してから 2 時間以上経過しました")
+            }
+        }
+        if MeetingApp.allCases.allSatisfy({ results[$0]?.status == .notConfigured }) {
+            messages.append("4 アプリとも背景の設定がありません")
+        }
+        if missedSwitchWhileWaitingForOS {
+            messages.append("macOS の応答を待っています。戻らない場合は Atmos を起動し直してください")
+        }
+        return messages
+    }
+
+    public var hasWarning: Bool {
+        !warningMessages.isEmpty
+            || results.values.contains {
+                if case .failed = $0.status { return true }
+                return false
+            }
     }
 
     public func isAssigned(_ slot: Slot) -> Bool {
         bookmarks[slot] != nil
     }
 
-    public func start() async {
-        unavailableReason = await onOSQueue { service in
-            do {
-                try service.settings.checkAvailability()
-                return nil
-            } catch {
-                return error.localizedDescription
+    public func start() {
+        clockChanged()
+        request(.init(useSavedFirst: true, checkAtStartup: true))
+    }
+
+    public func enableAutoSwitch() {
+        guard mode == .paused, allPhotosAssigned else { return }
+        mode = .auto
+        store.mode = mode
+        finishedWeatherFetch = false
+        clockChanged()
+        request(.init())
+    }
+
+    public func pause() {
+        mode = .paused
+        store.mode = mode
+        pending = nil
+        permission?.stop()
+        switchTask?.cancel()
+        clockChanged()
+    }
+
+    public func applyNow() {
+        guard allPhotosAssigned else { return }
+        request(.init())
+    }
+
+    public func wake() {
+        clockChanged()
+        if mode == .auto { request(.init(useSavedFirst: true)) }
+    }
+
+    public func clockChanged() {
+        let time = now()
+        nextScheduledAt = mode == .auto ? SwitchTime.next(after: time) : nil
+        updateTimer(at: time)
+    }
+
+    func scheduled(at time: Date) {
+        guard mode == .auto else { return }
+        if waitingForOS { missedSwitchWhileWaitingForOS = true }
+        request(.init(scheduledAt: time))
+    }
+
+    private func updateTimer(at time: Date) {
+        warningTime = time
+        timer?.invalidate()
+        timer = nil
+        guard tracksClock, let scheduledAt = nextScheduledAt else { return }
+        let deadline = weatherExpiresAt.flatMap { $0 > time ? min($0, scheduledAt) : nil } ?? scheduledAt
+        let timer = Timer(fire: deadline, interval: 0, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.timerFired(deadline: deadline, scheduledAt: scheduledAt) }
+        }
+        self.timer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    private func timerFired(deadline: Date, scheduledAt: Date) {
+        let time = now()
+        if deadline == scheduledAt || time >= scheduledAt {
+            scheduled(at: scheduledAt)
+            nextScheduledAt = SwitchTime.next(after: max(time, scheduledAt))
+        }
+        updateTimer(at: time)
+    }
+
+    private func request(_ request: SwitchRequest) {
+        if switchTask != nil {
+            if pending == nil { pending = request } else { pending?.merge(request) }
+            return
+        }
+        let permission = SwitchPermission()
+        self.permission = permission
+        switchTask = Task {
+            await run(request, permission: permission)
+            missedSwitchWhileWaitingForOS = false
+            switchTask = nil
+            self.permission = nil
+            if let next = pending {
+                pending = nil
+                self.request(next)
             }
         }
-        await checkAssignedPhotos()
+    }
+
+    private func run(_ request: SwitchRequest, permission: SwitchPermission) async {
+        if request.checkAtStartup {
+            waitingForOS = true
+            unavailableReason = await onOSQueue { service in
+                do {
+                    try service.settings.checkAvailability()
+                    return nil
+                } catch {
+                    return error.localizedDescription
+                }
+            }
+            await checkAssignedPhotos()
+            waitingForOS = false
+            guard mode == .auto else { return }
+        }
+        guard !Task.isCancelled else { return }
+
+        if request.useSavedFirst, let lastWeather {
+            await apply(
+                lastWeather, at: SwitchTime.selection(at: now(), scheduledAt: request.scheduledAt),
+                saved: true, permission: permission)
+        }
+        guard !Task.isCancelled else { return }
+        let response = await weatherClient.fetch(waitForConnectivity: request.useSavedFirst)
+        guard !Task.isCancelled else { return }
+
+        let time = now()
+        let selectionTime = SwitchTime.selection(at: time, scheduledAt: request.scheduledAt)
+        let forecast = response.forecast?.weather(at: selectionTime, now: time)
+        jmaUnavailable = forecast == nil
+        finishedWeatherFetch = true
+        if let observation = response.observation {
+            lastWeather = SavedWeather(
+                kind: observation.weather.kind(jma: forecast), succeededAt: observation.receivedAt)
+            store.lastWeather = lastWeather
+        }
+        updateTimer(at: time)
+        let useSaved = response.observation == nil
+        if let lastWeather, !useSaved || !request.useSavedFirst {
+            await apply(lastWeather, at: selectionTime, saved: useSaved, permission: permission)
+        }
     }
 
     public func checkAssignedPhotos() async {
@@ -82,19 +268,42 @@ public final class AppModel {
         bookmarks[candidate.slot] = candidate.bookmark
         store.save(bookmarks)
         update(candidate.slot, checked: candidate.bookmark, thumbnail: candidate.thumbnail)
+        if mode == .auto { request(.init()) }
     }
 
     public func cancelCandidate() {
         candidate = nil
     }
 
-    public func apply(_ slot: Slot) async {
-        guard !isApplying, let bookmark = bookmarks[slot] else { return }
-        isApplying = true
-        defer { isApplying = false }
-        let outcome = await onOSQueue { $0.apply(bookmark) }
-        update(slot, checked: bookmark, thumbnail: outcome.thumbnail)
-        results.merge(outcome.results) { $1 }
+    private func apply(
+        _ weather: SavedWeather, at time: Date, saved: Bool, permission: SwitchPermission
+    ) async {
+        let slot = SwitchTime.slot(for: weather.kind, at: time)
+        guard let bookmark = bookmarks[slot] else { return }
+        waitingForOS = true
+        defer { waitingForOS = false }
+        let thumbnail = await onOSQueue { $0.verify(bookmark) }
+        update(slot, checked: bookmark, thumbnail: thumbnail)
+        guard let thumbnail else { return }
+        let selection = Selection(
+            slot: slot, thumbnail: thumbnail, weather: weather.kind,
+            succeededAt: weather.succeededAt, usesSavedWeather: saved)
+        let now = self.now
+        for app in MeetingApp.allCases {
+            guard !Task.isCancelled else { return }
+            let result = await onOSQueue { service in
+                service.apply(bookmark, to: app, mayWrite: { permission.mayWrite })
+                    .map { AppResult(status: $0, checkedAt: now()) }
+            }
+            if let result {
+                self.selection = selection
+                results[app] = result
+            }
+        }
+    }
+
+    func waitForSwitches() async {
+        while let task = switchTask { await task.value }
     }
 
     /// 点検を待つ間に割り当てが変わっていたら、古い写真の結果なので捨てる。

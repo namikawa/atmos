@@ -44,5 +44,6 @@ struct WarningLabel: View {
         Label(text, systemImage: "exclamationmark.triangle.fill")
             .font(.caption)
             .foregroundStyle(.orange)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }

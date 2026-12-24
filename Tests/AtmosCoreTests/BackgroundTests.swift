@@ -11,6 +11,14 @@ struct BackgroundTests {
     }
     var service: BackgroundService { BackgroundService(settings: settings) }
 
+    private func applyPhoto() -> [MeetingApp: AppResult.Status] {
+        guard service.verify(photo) != nil else { return [:] }
+        return Dictionary(
+            uniqueKeysWithValues: MeetingApp.allCases.compactMap { app in
+                service.apply(photo, to: app, mayWrite: { true }).map { (app, $0) }
+            })
+    }
+
     @Test func キーはドットだけをハイフンに変える() {
         #expect(
             SettingKey.bookmark("com.google.Chrome")
@@ -86,12 +94,12 @@ struct BackgroundTests {
         gateway.set(MeetingApp.teams.rawValue, enabled: 1)
         gateway.set(MeetingApp.slack.rawValue, enabled: 1, bookmark: otherPhoto)
 
-        let results = service.apply(photo).results
+        let results = applyPhoto()
 
-        #expect(results[.zoom]?.status == .notConfigured)
-        #expect(results[.chrome]?.status == .off)
-        #expect(results[.teams]?.status == .applied)
-        #expect(results[.slack]?.status == .applied)
+        #expect(results[.zoom] == .notConfigured)
+        #expect(results[.chrome] == .off)
+        #expect(results[.teams] == .applied)
+        #expect(results[.slack] == .applied)
         #expect(gateway.writes(to: .zoom).isEmpty)
         #expect(gateway.writes(to: .chrome).isEmpty)
         #expect(gateway.writes(to: .teams) == [photo])
@@ -100,7 +108,7 @@ struct BackgroundTests {
 
     @Test func 同じ写真なら書かない() {
         gateway.set(MeetingApp.zoom.rawValue, enabled: 1, bookmark: photo)
-        #expect(service.apply(photo).results[.zoom]?.status == .applied)
+        #expect(applyPhoto()[.zoom] == .applied)
         #expect(gateway.writes(to: .zoom).isEmpty)
     }
 
@@ -111,19 +119,19 @@ struct BackgroundTests {
         gateway.set(MeetingApp.teams.rawValue, enabled: 1, bookmark: "写真")
         gateway.set(MeetingApp.slack.rawValue, enabled: 1, bookmark: otherPhoto)
 
-        let results = service.apply(photo).results
+        let results = applyPhoto()
 
-        #expect(results[.zoom]?.status == .failed("書き込んだ写真が反映されていません"))
-        #expect(results[.chrome]?.status == .failed("背景設定の値が想定外の形式です"))
-        #expect(results[.teams]?.status == .failed("背景設定の値が想定外の形式です"))
-        #expect(results[.slack]?.status == .applied)
+        #expect(results[.zoom] == .failed("書き込んだ写真が反映されていません"))
+        #expect(results[.chrome] == .failed("背景設定の値が想定外の形式です"))
+        #expect(results[.teams] == .failed("背景設定の値が想定外の形式です"))
+        #expect(results[.slack] == .applied)
         #expect(gateway.writes(to: .chrome).isEmpty)
         #expect(gateway.writes(to: .teams).isEmpty)
     }
 
     @Test func オンオフが0と1以外の数なら変更しない() {
         gateway.set(MeetingApp.zoom.rawValue, enabled: 2, bookmark: otherPhoto)
-        #expect(service.apply(photo).results[.zoom]?.status == .failed("背景設定の値が想定外の形式です"))
+        #expect(applyPhoto()[.zoom] == .failed("背景設定の値が想定外の形式です"))
         #expect(gateway.writes(to: .zoom).isEmpty)
     }
 
