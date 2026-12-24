@@ -79,3 +79,81 @@ static BOOL Fail(NSString *reason, NSError **error) {
 }
 
 @end
+
+@interface NSObject (PortraitBackgroundRegistration)
+- (instancetype)initWithUserBackgrounds:(BOOL)useUserBackgrounds;
+- (void)addUserBackground:(NSURL *)image withOptions:(id)options completion:(void (^)(id, NSError *))completion;
+- (id)fullsizeURL;
+@end
+
+static BOOL HasInstanceMethod(Class cls, SEL selector, const char *expectedTypes) {
+    Method method = class_getInstanceMethod(cls, selector);
+    const char *types = method ? method_getTypeEncoding(method) : NULL;
+    return types != NULL && strcmp(types, expectedTypes) == 0;
+}
+
+static Class backgroundURLClass;
+
+static Class RegistrationClass(void) {
+    static Class verified;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        if (dlopen("/System/Library/PrivateFrameworks/Portrait.framework/Portrait", RTLD_NOW) == NULL) return;
+        Class manager = NSClassFromString(@"PTEffectBackgroundURLManager");
+        Class background = NSClassFromString(@"PTEffectBackgroundURL");
+        if (HasInstanceMethod(manager, @selector(initWithUserBackgrounds:), "@20@0:8B16") &&
+            HasInstanceMethod(manager, @selector(addUserBackground:withOptions:completion:), "v40@0:8@16@24@?32") &&
+            HasInstanceMethod(background, @selector(fullsizeURL), "@16@0:8")) {
+            backgroundURLClass = background;
+            verified = manager;
+        }
+    });
+    return verified;
+}
+
+static NSError *RegistrationError(void) {
+    return [NSError errorWithDomain:@"OSBridge" code:1
+                           userInfo:@{NSLocalizedDescriptionKey : @"写真を登録できません"}];
+}
+
+@implementation OSBackgroundRegistration
+
++ (BOOL)isAvailable {
+    return RegistrationClass() != Nil;
+}
+
++ (void)registerImage:(NSURL *)image
+    completionHandler:(void (^)(NSURL *, NSError *))completion {
+    Class cls = RegistrationClass();
+    if (cls == Nil) {
+        completion(nil, RegistrationError());
+        return;
+    }
+    // 返事までマネージャを保持し、完了ブロックがマネージャに残っても参照を解く。
+    __block id retainedManager = nil;
+    @try {
+        id manager = [[cls alloc] initWithUserBackgrounds:YES];
+        if (manager != nil) {
+            retainedManager = manager;
+            [manager addUserBackground:image withOptions:nil completion:^(id background, NSError *error) {
+                NSURL *url = nil;
+                @try {
+                    if ([background isKindOfClass:backgroundURLClass]) {
+                        id value = [background fullsizeURL];
+                        if ([value isKindOfClass:[NSURL class]]) url = value;
+                    }
+                } @catch (NSException *exception) {
+                    error = RegistrationError();
+                }
+                completion(url, url != nil ? nil : (error ?: RegistrationError()));
+                retainedManager = nil;
+            }];
+            return;
+        }
+    } @catch (NSException *exception) {
+        retainedManager = nil;
+    }
+    completion(nil, RegistrationError());
+}
+
+@end

@@ -18,6 +18,11 @@ struct AssignmentStore {
         defaults.set(Dictionary(uniqueKeysWithValues: values), forKey: Self.key)
     }
 
+    var backgroundFolderBookmark: Data? {
+        get { defaults.data(forKey: "backgroundFolderBookmark") }
+        nonmutating set { defaults.set(newValue, forKey: "backgroundFolderBookmark") }
+    }
+
     var mode: SwitchMode {
         get { defaults.string(forKey: "mode").flatMap(SwitchMode.init(rawValue:)) ?? .paused }
         nonmutating set { defaults.set(newValue.rawValue, forKey: "mode") }

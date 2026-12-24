@@ -21,11 +21,13 @@ final class AppModelTests {
 
     func makeModel(
         _ bookmarks: [Slot: Data] = [:], weather: any WeatherFetching = TestWeather(),
-        now: @escaping @Sendable () -> Date = { date("12:00:00") }
+        now: @escaping @Sendable () -> Date = { date("12:00:00") },
+        registration: BackgroundRegistration = .system
     ) -> AppModel {
         AssignmentStore(defaults: defaults).save(bookmarks)
         let settings = BackgroundSettings(appIdentifier: testAppIdentifier, gateway: gateway)
-        return AppModel(settings: settings, defaults: defaults, weatherClient: weather, now: now)
+        return AppModel(
+            settings: settings, defaults: defaults, weatherClient: weather, now: now, registration: registration)
     }
 
     @Test func 割り当てはバイト列のまま保存し未設定の枠は省く() {
