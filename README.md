@@ -4,7 +4,7 @@
 
 ## ビルドと起動
 
-macOS 26 以上と Swift 6.2 以上の Command Line Tools が必要。
+macOS 26 以上を入れた Apple シリコンの Mac と、Swift 6.2 以上の Command Line Tools が必要。
 
 ```sh
 scripts/build-app.sh
@@ -28,10 +28,17 @@ open build/Atmos.app
 
 - 背景のオン・オフは、利用者が各アプリで設定する。Atmos は背景がオンのアプリにだけ写真を適用する。Chrome の設定は Meet 以外のサイトにも効く。
 - フルディスクアクセス、カメラ、位置情報、通知などの許可は求めない。OS の非公開の窓口を使うため、OS の更新で使えなくなることがある。
+- 通信先は天気の配信元（Open-Meteo と気象庁）だけで、写真や現在地は送らない。
 - 「適用済み」は設定値の一致を示す。カメラの映像は確認しない。ログイン後は手動で起動する。
 
-## 天気の出典
+## 天気と日の入りの出典
 
-東京の天気を [Open-Meteo](https://open-meteo.com/)（[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)）と[気象庁](https://www.jma.go.jp/)から取得し、晴れ、曇り・雨、雪の 3 区分に加工する。Open-Meteo の無料 API は非商用に限られる。
+東京の天気を [Open-Meteo](https://open-meteo.com/)（[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)）と[気象庁](https://www.jma.go.jp/)から取得し、晴れ、曇り・雨、雪の 3 区分に加工する。Open-Meteo の無料 API は非商用に限られる。月ごとの日の入りは、[国立天文台 暦計算室](https://eco.mtk.nao.ac.jp/koyomi/)の東京の値から求めた。
 
-[macOS のビデオ会議背景の自動切替の設計](docs/design/auto-video-background/README.md)
+## 設計
+
+時間帯と天気の決め方、macOS とのやり取り、採らなかった案は[設計書](docs/design/auto-video-background/README.md)にある。
+
+## ライセンス
+
+MIT License（[LICENSE](LICENSE)）
