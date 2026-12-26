@@ -10,12 +10,14 @@ struct SwitchRequest {
     var fetchWeather = true
     var useSavedFirst = false
     var checkAtStartup = false
+    var isManual = false
 
     mutating func merge(_ newer: Self) {
         scheduledAt = newer.scheduledAt
         fetchWeather = fetchWeather || newer.fetchWeather
         useSavedFirst = useSavedFirst || newer.useSavedFirst
         checkAtStartup = checkAtStartup || newer.checkAtStartup
+        isManual = isManual || newer.isManual
     }
 }
 
