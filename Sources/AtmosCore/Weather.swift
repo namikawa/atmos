@@ -19,34 +19,94 @@ struct SavedWeather: Equatable, Sendable {
     let succeededAt: Date
 }
 
-enum SwitchTime {
-    private static let tokyo: Calendar = {
+public struct SwitchTimes: Equatable, Sendable {
+    let day: Int
+    let evening: Int
+    let night: Int
+
+    init?(day: Int, evening: Int, night: Int) {
+        guard 0 <= day, day < evening, evening < night, night <= 1439 else { return nil }
+        self.day = day
+        self.evening = evening
+        self.night = night
+    }
+
+    public subscript(_ period: TimeOfDay) -> Int {
+        switch period {
+        case .day: day
+        case .evening: evening
+        case .night: night
+        }
+    }
+
+    public func range(for period: TimeOfDay) -> ClosedRange<Int> {
+        switch period {
+        case .day: 0...(evening - 1)
+        case .evening: (day + 1)...(night - 1)
+        case .night: (evening + 1)...1439
+        }
+    }
+}
+
+public enum SwitchTime {
+    public static let tokyo: Calendar = {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "Asia/Tokyo")!
         return calendar
     }()
 
-    // 国立天文台の東京の日の入り時刻（2026 年）の月ごとの中央値。1 分未満は切り捨て。
-    private static let sunsets = [
-        (16, 52), (17, 21), (17, 49), (18, 14), (18, 40), (18, 58),
-        (18, 57), (18, 30), (17, 48), (17, 5), (16, 34), (16, 29),
-    ]
+    // 東京の日の入りの月別中央値をもとに、会議の開始と重なりにくい定時にそろえた。
+    private static let automatic = [
+        (15 * 60 + 55, 17 * 60 + 25), (16 * 60 + 25, 17 * 60 + 55), (16 * 60 + 55, 18 * 60 + 25),
+        (17 * 60 + 25, 18 * 60 + 55), (17 * 60 + 55, 19 * 60 + 25), (17 * 60 + 55, 19 * 60 + 25),
+        (17 * 60 + 55, 19 * 60 + 25), (17 * 60 + 25, 18 * 60 + 55), (16 * 60 + 55, 18 * 60 + 25),
+        (16 * 60 + 25, 17 * 60 + 55), (15 * 60 + 55, 17 * 60 + 25), (15 * 60 + 25, 16 * 60 + 55),
+    ].map { SwitchTimes(day: 5 * 60 + 55, evening: $0.0, night: $0.1)! }
 
-    static func selection(at now: Date, scheduledAt: Date? = nil) -> Date {
-        max(now, scheduledAt ?? now).addingTimeInterval(5 * 60)
+    static func automatic(at time: Date) -> SwitchTimes {
+        automatic[tokyo.component(.month, from: time) - 1]
     }
 
-    static func slot(for weather: WeatherKind, at selection: Date) -> Slot {
-        let parts = tokyo.dateComponents([.month, .hour, .minute], from: selection)
-        let (hour, minute) = sunsets[parts.month! - 1]
-        let sunset = hour * 60 + minute
-        let time = parts.hour! * 60 + parts.minute!
-        if time < 6 * 60 || time >= sunset + 30 { return Slot(.night, weather) }
-        if time >= sunset - 60 { return Slot(.evening, weather) }
+    public static func minute(at time: Date) -> Int {
+        let parts = tokyo.dateComponents([.hour, .minute], from: time)
+        return parts.hour! * 60 + parts.minute!
+    }
+
+    public static func date(for minute: Int, on day: Date) -> Date {
+        tokyo.startOfDay(for: day).addingTimeInterval(Double(minute * 60))
+    }
+
+    static func selection(at now: Date, scheduledAt: Date? = nil) -> Date {
+        max(now, scheduledAt ?? now)
+    }
+
+    static func slot(for weather: WeatherKind, at selection: Date, custom: SwitchTimes? = nil) -> Slot {
+        let times = custom ?? automatic(at: selection)
+        let time = minute(at: selection)
+        if time < times.day || time >= times.night { return Slot(.night, weather) }
+        if time >= times.evening { return Slot(.evening, weather) }
         return Slot(.day, weather)
     }
 
-    static func next(after now: Date) -> Date {
+    static func boundaries(after time: Date, custom: SwitchTimes?) -> [Date] {
+        let tomorrow = tokyo.date(byAdding: .day, value: 1, to: time)!
+        return [time, tomorrow].flatMap { day in
+            let times = custom ?? automatic(at: day)
+            return TimeOfDay.allCases.map { date(for: times[$0], on: day) }
+        }.filter { $0 > time }
+    }
+
+    static func next(after now: Date, custom: SwitchTimes? = nil) -> Date {
+        let weatherCheck = nextWeatherCheck(after: now)
+        guard let custom, let boundary = boundaries(after: now, custom: custom).first else { return weatherCheck }
+        return min(weatherCheck, boundary)
+    }
+
+    static func checksWeather(at time: Date) -> Bool {
+        minute(at: time) % 30 == 25
+    }
+
+    static func nextWeatherCheck(after now: Date) -> Date {
         let hour = tokyo.dateInterval(of: .hour, for: now)!.start
         return [25, 55, 85].map { hour.addingTimeInterval(Double($0 * 60)) }.first { $0 > now }!
     }

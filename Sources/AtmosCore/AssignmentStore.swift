@@ -28,6 +28,20 @@ struct AssignmentStore {
         nonmutating set { defaults.set(newValue.rawValue, forKey: "mode") }
     }
 
+    var customSwitchTimes: SwitchTimes? {
+        get {
+            guard let saved = defaults.dictionary(forKey: "customSwitchTimes") as? [String: Int],
+                let day = saved["day"], let evening = saved["evening"], let night = saved["night"]
+            else { return nil }
+            return SwitchTimes(day: day, evening: evening, night: night)
+        }
+        nonmutating set {
+            defaults.set(
+                newValue.map { ["day": $0.day, "evening": $0.evening, "night": $0.night] },
+                forKey: "customSwitchTimes")
+        }
+    }
+
     var lastWeather: SavedWeather? {
         get {
             guard let saved = defaults.dictionary(forKey: "lastWeather"),

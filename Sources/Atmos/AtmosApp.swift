@@ -30,16 +30,29 @@ struct AtmosApp: App {
     }
 
     var body: some Scene {
-        let icon = model.hasWarning ? "exclamationmark.triangle.fill" : "photo.on.rectangle"
+        let icon: (name: String, label: String) = if model.hasWarning {
+            ("exclamationmark.triangle.fill", "Atmos、警告あり")
+        } else if model.mode == .paused {
+            ("pause.rectangle", "Atmos、一時停止中")
+        } else {
+            ("photo.on.rectangle", "Atmos、自動切替中")
+        }
         MenuBarExtra {
             MenuView(model: model)
         } label: {
-            Label("Atmos", systemImage: icon)
+            Label(icon.label, systemImage: icon.name)
         }
         .menuBarExtraStyle(.window)
 
         Window("写真の割り当て", id: AssignmentView.windowID) {
             AssignmentView(model: model)
+        }
+        .windowResizability(.contentSize)
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
+
+        Window("設定", id: SettingsView.windowID) {
+            SettingsView(model: model)
         }
         .windowResizability(.contentSize)
         .defaultLaunchBehavior(.suppressed)

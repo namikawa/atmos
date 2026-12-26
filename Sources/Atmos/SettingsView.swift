@@ -1,0 +1,102 @@
+import AtmosCore
+import SwiftUI
+
+struct SettingsView: View {
+    static let windowID = "settings"
+    let model: AppModel
+
+    var body: some View {
+        let time = model.scheduleTime
+        let times = model.switchTimes(at: time)
+        let custom = Binding(
+            get: { model.customSwitchTimes != nil },
+            set: { if $0 { model.startCustomSwitchTimes() } else { model.useAutomaticSwitchTimes() } })
+        VStack(alignment: .leading, spacing: 12) {
+            SwitchStatus(model: model, inSettings: true)
+            Divider()
+            Text("切り替える時刻（日本時間）").font(.headline)
+            Picker("切り替える時刻", selection: custom) {
+                Text("自動（東京の日の入りに合わせる）").tag(false)
+                Text("時刻を指定する").tag(true)
+            }
+            .pickerStyle(.radioGroup)
+            .labelsHidden()
+            HStack(spacing: 16) {
+                ForEach(TimeOfDay.allCases, id: \.self) { period in
+                    let range = times.range(for: period)
+                    DatePicker(
+                        period.name,
+                        selection: Binding(
+                            get: { SwitchTime.date(for: model.switchTimes(at: time)[period], on: time) },
+                            set: { model.setSwitchTime(period, minute: SwitchTime.minute(at: $0)) }),
+                        in: SwitchTime.date(for: range.lowerBound, on: time)...SwitchTime.date(for: range.upperBound, on: time),
+                        displayedComponents: .hourAndMinute
+                    )
+                    .datePickerStyle(.stepperField)
+                }
+            }
+            .environment(\.calendar, SwitchTime.tokyo)
+            .environment(\.timeZone, SwitchTime.tokyo.timeZone)
+            .environment(\.locale, tokyoLocale)
+            .disabled(model.customSwitchTimes == nil)
+            Text("昼、夕方、夜の順に、1 分以上あけて指定します。")
+                .foregroundStyle(.secondary)
+        }
+        .padding()
+        .frame(width: 460)
+    }
+}
+
+struct SwitchStatus: View {
+    let model: AppModel
+    var inSettings = false
+
+    var body: some View {
+        let time = model.scheduleTime
+        VStack(alignment: .leading, spacing: 4) {
+            Text(model.mode == .auto ? "自動切替中" : "一時停止中")
+            if model.mode == .auto {
+                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 8, verticalSpacing: 4) {
+                    if let next = model.nextSwitch(after: time) {
+                        let when = next.at.tokyoTime
+                        GridRow {
+                            Text("次の切替").fixedSize()
+                            Text(inSettings
+                                ? "\(when) に「\(next.slot.name)」へ（今の天気が続く場合）"
+                                : "\(when) \(next.slot.name)（今の天気が続く場合）")
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    if let when = model.nextWeatherCheck(after: time)?.tokyoTime {
+                        GridRow {
+                            Text("天気の確認").fixedSize()
+                            Text(inSettings ? "\(when)（天気によって写真が替わることがあります）" : when)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                }
+            } else if inSettings {
+                Text("自動切替を開始すると予定が表示されます").foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+private let tokyoLocale = Locale(identifier: "ja-JP-u-hc-h23")
+
+extension Date {
+    var tokyoTime: String {
+        formatted(.verbatim(
+            "\(hour: .defaultDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)",
+            locale: tokyoLocale, timeZone: SwitchTime.tokyo.timeZone, calendar: SwitchTime.tokyo))
+    }
+
+    var tokyoDateAndTime: String {
+        let day = formatted(Date.FormatStyle(
+            date: .abbreviated, time: .omitted, locale: tokyoLocale,
+            calendar: SwitchTime.tokyo, timeZone: SwitchTime.tokyo.timeZone))
+        return "\(day) \(tokyoTime)"
+    }
+}

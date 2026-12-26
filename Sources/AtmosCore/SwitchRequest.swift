@@ -7,11 +7,13 @@ public enum SwitchMode: String {
 
 struct SwitchRequest {
     var scheduledAt: Date?
+    var fetchWeather = true
     var useSavedFirst = false
     var checkAtStartup = false
 
     mutating func merge(_ newer: Self) {
         scheduledAt = newer.scheduledAt
+        fetchWeather = fetchWeather || newer.fetchWeather
         useSavedFirst = useSavedFirst || newer.useSavedFirst
         checkAtStartup = checkAtStartup || newer.checkAtStartup
     }
