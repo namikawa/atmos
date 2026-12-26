@@ -10,10 +10,10 @@ func date(_ time: String, day: String = "24", offset: String = "+09:00", month: 
 struct WeatherTests {
     @Test(arguments: [
         ("05:54:59", TimeOfDay.night), ("05:55:00", .day),
-        ("15:23:59", .day), ("15:24:00", .evening),
-        ("16:53:59", .evening), ("16:54:00", .night),
+        ("15:24:59", .day), ("15:25:00", .evening),
+        ("16:54:59", .evening), ("16:55:00", .night),
     ])
-    func 日本時間の五分先で昼夕方夜を判定する(time: String, expected: TimeOfDay) {
+    func 日本時間の切替時刻ちょうどで昼夕方夜を判定する(time: String, expected: TimeOfDay) {
         #expect(SwitchTime.slot(for: .clear, at: SwitchTime.selection(at: date(time))) == Slot(expected, .clear))
     }
 
@@ -29,8 +29,10 @@ struct WeatherTests {
         let eveningAt = SwitchTime.selection(at: date(evening, month: month))
         let nightAt = SwitchTime.selection(at: date(night, month: month))
         #expect(SwitchTime.slot(for: .clear, at: eveningAt.addingTimeInterval(-30 * 60)).timeOfDay == .day)
+        #expect(SwitchTime.slot(for: .clear, at: eveningAt.addingTimeInterval(-1)).timeOfDay == .day)
         #expect(SwitchTime.slot(for: .clear, at: eveningAt).timeOfDay == .evening)
         #expect(SwitchTime.slot(for: .clear, at: nightAt.addingTimeInterval(-30 * 60)).timeOfDay == .evening)
+        #expect(SwitchTime.slot(for: .clear, at: nightAt.addingTimeInterval(-1)).timeOfDay == .evening)
         #expect(SwitchTime.slot(for: .clear, at: nightAt).timeOfDay == .night)
     }
 
@@ -41,8 +43,8 @@ struct WeatherTests {
         let scheduled = date("05:55:00")
         let early = date("05:54:59")
         let late = date("05:57:00")
-        #expect(SwitchTime.selection(at: early, scheduledAt: scheduled) == date("06:00:00"))
-        #expect(SwitchTime.selection(at: late, scheduledAt: scheduled) == date("06:02:00"))
+        #expect(SwitchTime.selection(at: early, scheduledAt: scheduled) == date("05:55:00"))
+        #expect(SwitchTime.selection(at: late, scheduledAt: scheduled) == date("05:57:00"))
         #expect(SwitchTime.slot(for: .snow, at: SwitchTime.selection(at: early, scheduledAt: scheduled)) == Slot(.day, .snow))
     }
 
@@ -56,6 +58,30 @@ struct WeatherTests {
 
     @Test func 次の定時は日付をまたぐ() {
         #expect(SwitchTime.next(after: date("23:55:00")) == date("00:25:00", day: "25"))
+    }
+
+    @Test func 指定時刻は零時を含め境目ちょうどで時間帯が替わる() throws {
+        let times = try #require(SwitchTimes(day: 0, evening: 15 * 60 + 32, night: 1439))
+        for (time, before, after) in [
+            ("00:00:00", TimeOfDay.night, TimeOfDay.day),
+            ("15:32:00", .day, .evening), ("23:59:00", .evening, .night),
+        ] {
+            let at = date(time)
+            #expect(SwitchTime.slot(for: .clear, at: at.addingTimeInterval(-1), custom: times).timeOfDay == before)
+            #expect(SwitchTime.slot(for: .clear, at: at, custom: times).timeOfDay == after)
+        }
+        for (day, evening, night) in [(-1, 1, 2), (0, 1, 1440), (0, 0, 2), (2, 1, 3), (0, 2, 2), (0, 3, 2)] {
+            #expect(SwitchTimes(day: day, evening: evening, night: night) == nil)
+        }
+    }
+
+    @Test func 指定時刻も定時に加え天気の確認と同じ時刻は一つにする() throws {
+        let times = try #require(SwitchTimes(day: 0, evening: 15 * 60 + 32, night: 16 * 60 + 55))
+        #expect(SwitchTime.next(after: date("15:25:00"), custom: times) == date("15:32:00"))
+        #expect(SwitchTime.next(after: date("15:32:00"), custom: times) == date("15:55:00"))
+        #expect(SwitchTime.next(after: date("16:54:59"), custom: times) == date("16:55:00"))
+        #expect(SwitchTime.next(after: date("16:55:00"), custom: times) == date("17:25:00"))
+        #expect(SwitchTime.next(after: date("23:55:00"), custom: times) == date("00:00:00", day: "25"))
     }
 
     @Test(arguments: [

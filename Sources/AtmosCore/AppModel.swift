@@ -15,11 +15,11 @@ public final class AppModel {
         public let thumbnail: CGImage
         public let weather: WeatherKind
         public let succeededAt: Date
-        public let usesSavedWeather: Bool
     }
 
     public private(set) var unavailableReason: String?
     public private(set) var mode: SwitchMode
+    public private(set) var customSwitchTimes: SwitchTimes?
     public private(set) var selection: Selection?
     public private(set) var jmaUnavailable = false
     public private(set) var thumbnails: [Slot: CGImage] = [:]
@@ -73,6 +73,7 @@ public final class AppModel {
         self.tracksClock = tracksClock
         bookmarks = store.load()
         mode = store.mode
+        customSwitchTimes = store.customSwitchTimes
         lastWeather = store.lastWeather
         warningTime = now()
     }
@@ -115,6 +116,57 @@ public final class AppModel {
         bookmarks[slot] != nil
     }
 
+    // 開いたままの画面も定時や時計の変更に合わせて更新する。
+    public var scheduleTime: Date { max(now(), warningTime) }
+
+    public func switchTimes(at time: Date) -> SwitchTimes {
+        customSwitchTimes ?? SwitchTime.automatic(at: time)
+    }
+
+    public func nextSwitch(after time: Date) -> (at: Date, slot: Slot)? {
+        guard mode == .auto, let lastWeather else { return nil }
+        let current = slot(for: lastWeather.kind, at: time)
+        for at in SwitchTime.boundaries(after: time, custom: customSwitchTimes) {
+            let next = slot(for: lastWeather.kind, at: at)
+            if next != current { return (at, next) }
+        }
+        return nil
+    }
+
+    public func nextWeatherCheck(after time: Date) -> Date? {
+        mode == .auto ? SwitchTime.nextWeatherCheck(after: time) : nil
+    }
+
+    public func startCustomSwitchTimes() {
+        guard customSwitchTimes == nil else { return }
+        saveSwitchTimes(SwitchTime.automatic(at: now()), apply: false)
+    }
+
+    public func setSwitchTime(_ period: TimeOfDay, minute: Int) {
+        guard let times = customSwitchTimes else { return }
+        let range = times.range(for: period)
+        let value = min(max(minute, range.lowerBound), range.upperBound)
+        guard let updated = SwitchTimes(
+            day: period == .day ? value : times.day,
+            evening: period == .evening ? value : times.evening,
+            night: period == .night ? value : times.night)
+        else { return }
+        saveSwitchTimes(updated, apply: true)
+    }
+
+    public func useAutomaticSwitchTimes() {
+        saveSwitchTimes(nil, apply: true)
+    }
+
+    private func saveSwitchTimes(_ times: SwitchTimes?, apply: Bool) {
+        guard times != customSwitchTimes else { return }
+        customSwitchTimes = times
+        store.customSwitchTimes = times
+        guard mode == .auto else { return }
+        clockChanged()
+        if apply { request(.init(fetchWeather: false)) }
+    }
+
     public func start() {
         clockChanged()
         request(.init(useSavedFirst: true, checkAtStartup: true))
@@ -150,14 +202,14 @@ public final class AppModel {
 
     public func clockChanged() {
         let time = now()
-        nextScheduledAt = mode == .auto ? SwitchTime.next(after: time) : nil
+        nextScheduledAt = mode == .auto ? SwitchTime.next(after: time, custom: customSwitchTimes) : nil
         updateTimer(at: time)
     }
 
     func scheduled(at time: Date) {
         guard mode == .auto else { return }
         if waitingForOS { missedSwitchWhileWaitingForOS = true }
-        request(.init(scheduledAt: time))
+        request(.init(scheduledAt: time, fetchWeather: SwitchTime.checksWeather(at: time)))
     }
 
     private func updateTimer(at time: Date) {
@@ -173,11 +225,13 @@ public final class AppModel {
         RunLoop.main.add(timer, forMode: .common)
     }
 
-    private func timerFired(deadline: Date, scheduledAt: Date) {
-        let time = now()
+    func timerFired(deadline: Date, scheduledAt: Date) {
+        var time = now()
         if deadline == scheduledAt || time >= scheduledAt {
+            // 予定よりわずかに早く動いても、画面の予定は次へ進める。
+            time = max(time, scheduledAt)
             scheduled(at: scheduledAt)
-            nextScheduledAt = SwitchTime.next(after: max(time, scheduledAt))
+            nextScheduledAt = SwitchTime.next(after: time, custom: customSwitchTimes)
         }
         updateTimer(at: time)
     }
@@ -218,18 +272,18 @@ public final class AppModel {
         }
         guard !Task.isCancelled else { return }
 
-        if request.useSavedFirst, let lastWeather {
+        if request.useSavedFirst || !request.fetchWeather, let lastWeather {
             await apply(
                 lastWeather, at: SwitchTime.selection(at: now(), scheduledAt: request.scheduledAt),
-                saved: true, permission: permission)
+                permission: permission)
         }
-        guard !Task.isCancelled else { return }
+        guard request.fetchWeather, !Task.isCancelled else { return }
         let response = await weatherClient.fetch(waitForConnectivity: request.useSavedFirst)
         guard !Task.isCancelled else { return }
 
         let time = now()
         let selectionTime = SwitchTime.selection(at: time, scheduledAt: request.scheduledAt)
-        let forecast = response.forecast?.weather(at: selectionTime, now: time)
+        let forecast = response.forecast?.weather(at: selectionTime.addingTimeInterval(5 * 60), now: time)
         jmaUnavailable = forecast == nil
         finishedWeatherFetch = true
         if let observation = response.observation {
@@ -237,10 +291,9 @@ public final class AppModel {
                 kind: observation.weather.kind(jma: forecast), succeededAt: observation.receivedAt)
             store.lastWeather = lastWeather
         }
-        updateTimer(at: time)
-        let useSaved = response.observation == nil
-        if let lastWeather, !useSaved || !request.useSavedFirst {
-            await apply(lastWeather, at: selectionTime, saved: useSaved, permission: permission)
+        updateTimer(at: selectionTime)
+        if let lastWeather, response.observation != nil || !request.useSavedFirst {
+            await apply(lastWeather, at: selectionTime, permission: permission)
         }
     }
 
@@ -344,12 +397,13 @@ public final class AppModel {
         if mode == .auto { request(.init()) }
     }
 
-    private func apply(
-        _ weather: SavedWeather, at time: Date, saved: Bool, permission: SwitchPermission
-    ) async {
-        let preferred = SwitchTime.slot(for: weather.kind, at: time)
-        let slot = preferred.timeOfDay == .evening && !isAssigned(preferred)
-            ? Slot(.day, weather.kind) : preferred
+    private func slot(for weather: WeatherKind, at time: Date) -> Slot {
+        let preferred = SwitchTime.slot(for: weather, at: time, custom: customSwitchTimes)
+        return preferred.timeOfDay == .evening && !isAssigned(preferred) ? Slot(.day, weather) : preferred
+    }
+
+    private func apply(_ weather: SavedWeather, at time: Date, permission: SwitchPermission) async {
+        let slot = slot(for: weather.kind, at: time)
         guard let bookmark = bookmarks[slot] else { return }
         waitingForOS = true
         defer { waitingForOS = false }
@@ -358,7 +412,7 @@ public final class AppModel {
         guard let thumbnail else { return }
         let selection = Selection(
             slot: slot, thumbnail: thumbnail, weather: weather.kind,
-            succeededAt: weather.succeededAt, usesSavedWeather: saved)
+            succeededAt: weather.succeededAt)
         let now = self.now
         for app in MeetingApp.allCases {
             guard !Task.isCancelled else { return }

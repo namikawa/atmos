@@ -11,14 +11,15 @@ struct MenuView: View {
             if let reason = model.unavailableReason {
                 WarningLabel(text: reason)
             }
-            Text(model.mode == .auto ? "自動切替中" : "一時停止中")
+            SwitchStatus(model: model)
             if let selection = model.selection {
                 HStack {
                     Thumbnail(image: selection.thumbnail)
                     VStack(alignment: .leading) {
                         Text(selection.slot.name)
-                        Text("\(selection.usesSavedWeather ? "前回の天気" : "天気")  \(selection.weather.name)")
-                        Text("\(selection.succeededAt.formatted(date: .abbreviated, time: .shortened)) 取得")
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text("天気  \(selection.weather.name)")
+                        Text("\(selection.succeededAt.tokyoDateAndTime) 取得")
                     }
                 }
             }
@@ -37,7 +38,7 @@ struct MenuView: View {
                         Text(model.results[app]?.status.text ?? "")
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        Text(model.results[app]?.checkedAt.formatted(date: .omitted, time: .shortened) ?? "")
+                        Text(model.results[app]?.checkedAt.tokyoTime ?? "")
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -60,11 +61,10 @@ struct MenuView: View {
             }
             HStack {
                 Button("写真の割り当て…") {
-                    openWindow(id: AssignmentView.windowID)
-                    // Dock に出ないアプリは、引数なしの activate() では前面に出ないことがある。
-                    NSApp.activate(ignoringOtherApps: true)
+                    showWindow(AssignmentView.windowID)
                     Task { await model.checkAssignedPhotos() }
                 }
+                Button("設定…") { showWindow(SettingsView.windowID) }
                 Spacer()
                 Button("終了") { NSApp.terminate(nil) }
             }
@@ -81,6 +81,12 @@ struct MenuView: View {
         }
         .padding()
         .frame(width: 340)
+    }
+
+    private func showWindow(_ id: String) {
+        openWindow(id: id)
+        // Dock に出ないアプリは、引数なしの activate() では前面に出ないことがある。
+        NSApp.activate(ignoringOtherApps: true)
     }
 }
 

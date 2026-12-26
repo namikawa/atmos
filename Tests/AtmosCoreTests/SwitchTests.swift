@@ -63,7 +63,6 @@ extension AppModelTests {
         #expect(model.jmaUnavailable)
         #expect(gateway.writes(to: .zoom) == [photo])
         #expect(model.selection?.weather == .clear)
-        #expect(model.selection?.usesSavedWeather == false)
         #expect(AssignmentStore(defaults: defaults).lastWeather == .init(kind: .clear, succeededAt: date("12:00:00")))
     }
 
@@ -82,7 +81,6 @@ extension AppModelTests {
 
         #expect(gateway.writes(to: .zoom) == (saved ? [otherPhoto] : []))
         #expect(model.selection?.slot == (saved ? Slot(.night, .cloudOrRain) : nil))
-        #expect(model.selection?.usesSavedWeather == (saved ? true : nil))
         #expect(store.lastWeather?.succeededAt == (saved ? date("12:00:00") : nil))
         #expect(!model.jmaUnavailable)
         #expect(model.weatherUnavailable == !saved)
@@ -100,16 +98,16 @@ extension AppModelTests {
         gateway.set(MeetingApp.zoom.rawValue, enabled: 1)
         let weather = ControlledWeather()
         var calls = weather.calls.makeAsyncIterator()
-        let clock = TestClock(date("16:53:59"))
+        let clock = TestClock(date("16:54:59"))
         let model = makeModel(completeAssignments, weather: weather, now: { clock.now })
 
         if startup { model.start() } else { model.wake() }
         let call = try #require(await calls.next())
         #expect(call.waitsForConnectivity)
         #expect(gateway.writes(to: .zoom) == (saved ? [photo] : []))
-        #expect(model.selection?.usesSavedWeather == (saved ? true : nil))
-        clock.now = date("16:54:00")
-        call.finish(succeeds ? .snow : nil, at: date("16:54:00"))
+        #expect(model.selection?.slot == (saved ? Slot(.day, .clear) : nil))
+        clock.now = date("16:55:00")
+        call.finish(succeeds ? .snow : nil, at: date("16:55:00"))
         await model.waitForSwitches()
 
         #expect(gateway.writes(to: .zoom) == ((saved ? [photo] : []) + (succeeds ? [otherPhoto] : [])))
@@ -148,7 +146,7 @@ extension AppModelTests {
 
         let second = try #require(await calls.next())
         #expect(second.waitsForConnectivity)
-        #expect(model.selection?.usesSavedWeather == true)
+        #expect(gateway.writes.filter { $0.key == probeKey }.map(\.data) == [photo, nil, photo, nil])
         second.finish(.snow)
         await model.waitForSwitches()
         #expect(weather.count == 2)
@@ -323,7 +321,7 @@ extension AppModelTests {
         #expect(model.requiredPhotosAssigned)
         #expect(gateway.writes(to: .zoom) == [photo])
         #expect(model.selection?.slot == Slot(.day, .cloudOrRain))
-        #expect(model.selection?.usesSavedWeather == true)
+        #expect(model.customSwitchTimes == nil)
         #expect(!model.hasWarning)
         #expect(model.nextScheduledAt == date("15:55:00"))
         call.finish(.cloud, at: date("15:25:00"))
@@ -354,7 +352,6 @@ extension AppModelTests {
 
         #expect(gateway.writes(to: .zoom) == [photo])
         #expect(model.selection?.slot == Slot(.day, .cloudOrRain))
-        #expect(model.selection?.usesSavedWeather == savedUsable)
         #expect(model.unusableSlots == [evening])
     }
 
