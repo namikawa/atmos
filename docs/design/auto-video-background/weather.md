@@ -77,4 +77,6 @@ Open-Meteo の気象庁モデルは気温 0 ℃ 以上の降水をすべて雨�
 
 ## 利用条件と出典
 
-Open-Meteo の無料 API は非商用に限られる。広告も課金もない個人用アプリとして使う。メニューに [Open-Meteo](https://open-meteo.com/)（[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)）と[気象庁](https://www.jma.go.jp/)の出典リンクを置き、天気を 3 区分に加工していることを示す。
+Open-Meteo の無料 API は非商用に限られる。広告も課金もない個人用アプリとして使う。出典は、メニューを短く保つため、設定画面の一番下にまとめる。[Open-Meteo](https://open-meteo.com/)（[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)）と[気象庁](https://www.jma.go.jp/)へのリンクを置き、天気を 3 区分に加工していることを示す。
+
+Open-Meteo の[利用条件](https://open-meteo.com/en/licence)は、データを表示する場所のそばに Open-Meteo へのリンクを置くよう求める。メニューでも天気の横にこのリンクを置く。まだ一度も反映していないときは、次の切替に天気の名前が出ていれば、予定の下に置く。
