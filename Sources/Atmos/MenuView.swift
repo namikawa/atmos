@@ -4,6 +4,7 @@ import SwiftUI
 
 struct MenuView: View {
     let model: AppModel
+    let loginItem: LoginItem
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -64,7 +65,10 @@ struct MenuView: View {
                     showWindow(AssignmentView.windowID)
                     Task { await model.checkAssignedPhotos() }
                 }
-                Button("設定…") { showWindow(SettingsView.windowID) }
+                Button("設定…") {
+                    loginItem.refresh()
+                    showWindow(SettingsView.windowID)
+                }
                 Spacer()
                 Button("終了") { NSApp.terminate(nil) }
             }

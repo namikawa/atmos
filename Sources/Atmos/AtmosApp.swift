@@ -5,6 +5,7 @@ import SwiftUI
 @main
 struct AtmosApp: App {
     private let model: AppModel
+    private let loginItem = LoginItem()
 
     init() {
         guard let identifier = Bundle.main.bundleIdentifier else {
@@ -38,7 +39,7 @@ struct AtmosApp: App {
             ("photo.on.rectangle", "Atmos、自動切替中")
         }
         MenuBarExtra {
-            MenuView(model: model)
+            MenuView(model: model, loginItem: loginItem)
         } label: {
             Label(icon.label, systemImage: icon.name)
         }
@@ -52,7 +53,7 @@ struct AtmosApp: App {
         .restorationBehavior(.disabled)
 
         Window("設定", id: SettingsView.windowID) {
-            SettingsView(model: model)
+            SettingsView(model: model, loginItem: loginItem)
         }
         .windowResizability(.contentSize)
         .defaultLaunchBehavior(.suppressed)
