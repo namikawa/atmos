@@ -41,6 +41,17 @@ struct SettingsView: View {
             .disabled(model.customSwitchTimes == nil)
             Text("昼、夕方、夜の順に、1 分以上あけて指定します。")
                 .foregroundStyle(.secondary)
+            Divider()
+            Toggle(isOn: Binding(
+                get: { model.deferWhileCameraInUse }, set: { model.setDeferWhileCameraInUse($0) })
+            ) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("カメラの使用中は切り替えない")
+                    Text("オンの間、カメラの使用中でも反映するのは「今すぐ反映」か「自動切替を開始」を押したときだけです。")
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
         }
         .padding()
         .frame(width: 460)
@@ -76,6 +87,10 @@ struct SwitchStatus: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
+                }
+                if model.isWaitingForCamera {
+                    Text("カメラの停止を確認するまで反映を待っています")
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             } else if inSettings {
                 Text("自動切替を開始すると予定が表示されます").foregroundStyle(.secondary)

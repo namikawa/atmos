@@ -42,6 +42,11 @@ struct AssignmentStore {
         }
     }
 
+    var deferWhileCameraInUse: Bool {
+        get { defaults.object(forKey: "deferWhileCameraInUse") as? Bool ?? false }
+        nonmutating set { defaults.set(newValue, forKey: "deferWhileCameraInUse") }
+    }
+
     var lastWeather: SavedWeather? {
         get {
             guard let saved = defaults.dictionary(forKey: "lastWeather"),

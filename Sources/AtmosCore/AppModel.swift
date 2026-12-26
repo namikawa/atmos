@@ -17,9 +17,15 @@ public final class AppModel {
         public let succeededAt: Date
     }
 
+    private enum CameraHold {
+        /// `finished` は、停止から 3 秒を待ち終えて再開の反映を要求した状態。
+        case none, waiting, finished
+    }
+
     public private(set) var unavailableReason: String?
     public private(set) var mode: SwitchMode
     public private(set) var customSwitchTimes: SwitchTimes?
+    public private(set) var deferWhileCameraInUse: Bool
     public private(set) var selection: Selection?
     public private(set) var jmaUnavailable = false
     public private(set) var thumbnails: [Slot: CGImage] = [:]
@@ -36,6 +42,8 @@ public final class AppModel {
     private let service: BackgroundService
     private let registration: BackgroundRegistration
     private let weatherClient: any WeatherFetching
+    private let camera: any CameraMonitoring
+    private let cameraStopDelay: @MainActor () async -> Void
     private let now: @Sendable () -> Date
     private let tracksClock: Bool
     private var lastWeather: SavedWeather?
@@ -43,6 +51,10 @@ public final class AppModel {
     private var warningTime: Date
     @ObservationIgnored private var waitingForOS = false
     private var missedSwitchWhileWaitingForOS = false
+
+    private var cameraHold = CameraHold.none
+    @ObservationIgnored private var cameraReview: Task<Void, Never>?
+    @ObservationIgnored private var monitorsCamera = false
 
     @ObservationIgnored private var switchTask: Task<Void, Never>?
     @ObservationIgnored private var pending: SwitchRequest?
@@ -62,18 +74,22 @@ public final class AppModel {
     init(
         settings: BackgroundSettings, defaults: UserDefaults, weatherClient: any WeatherFetching,
         now: @escaping @Sendable () -> Date = { .now }, tracksClock: Bool = false,
-        registration: BackgroundRegistration = .system
+        registration: BackgroundRegistration = .system, camera: any CameraMonitoring = CameraMonitor(),
+        cameraStopDelay: @escaping @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(3)) }
     ) {
         let store = AssignmentStore(defaults: defaults)
         self.store = store
         service = BackgroundService(settings: settings)
         self.registration = registration
         self.weatherClient = weatherClient
+        self.camera = camera
+        self.cameraStopDelay = cameraStopDelay
         self.now = now
         self.tracksClock = tracksClock
         bookmarks = store.load()
         mode = store.mode
         customSwitchTimes = store.customSwitchTimes
+        deferWhileCameraInUse = store.deferWhileCameraInUse
         lastWeather = store.lastWeather
         warningTime = now()
     }
@@ -81,6 +97,7 @@ public final class AppModel {
     public var requiredPhotosAssigned: Bool {
         Slot.allCases.allSatisfy { $0.timeOfDay == .evening || isAssigned($0) }
     }
+    public var isWaitingForCamera: Bool { cameraHold != .none }
     public var weatherUnavailable: Bool { finishedWeatherFetch && lastWeather == nil }
     private var weatherExpiresAt: Date? { lastWeather?.succeededAt.addingTimeInterval(2 * 3600) }
 
@@ -167,8 +184,20 @@ public final class AppModel {
         if apply { request(.init(fetchWeather: false)) }
     }
 
+    public func setDeferWhileCameraInUse(_ enabled: Bool) {
+        guard enabled != deferWhileCameraInUse else { return }
+        deferWhileCameraInUse = enabled
+        store.deferWhileCameraInUse = enabled
+        updateCameraMonitoring()
+        if !enabled, isWaitingForCamera {
+            releaseCameraHold()
+            request(.init(fetchWeather: false))
+        }
+    }
+
     public func start() {
         clockChanged()
+        updateCameraMonitoring()
         request(.init(useSavedFirst: true, checkAtStartup: true))
     }
 
@@ -178,7 +207,8 @@ public final class AppModel {
         store.mode = mode
         finishedWeatherFetch = false
         clockChanged()
-        request(.init())
+        updateCameraMonitoring()
+        request(.init(isManual: true))
     }
 
     public func pause() {
@@ -187,12 +217,14 @@ public final class AppModel {
         pending = nil
         permission?.stop()
         switchTask?.cancel()
+        releaseCameraHold()
+        updateCameraMonitoring()
         clockChanged()
     }
 
     public func applyNow() {
         guard requiredPhotosAssigned else { return }
-        request(.init())
+        request(.init(isManual: true))
     }
 
     public func wake() {
@@ -275,7 +307,7 @@ public final class AppModel {
         if request.useSavedFirst || !request.fetchWeather, let lastWeather {
             await apply(
                 lastWeather, at: SwitchTime.selection(at: now(), scheduledAt: request.scheduledAt),
-                permission: permission)
+                isManual: request.isManual, permission: permission)
         }
         guard request.fetchWeather, !Task.isCancelled else { return }
         let response = await weatherClient.fetch(waitForConnectivity: request.useSavedFirst)
@@ -293,7 +325,7 @@ public final class AppModel {
         }
         updateTimer(at: selectionTime)
         if let lastWeather, response.observation != nil || !request.useSavedFirst {
-            await apply(lastWeather, at: selectionTime, permission: permission)
+            await apply(lastWeather, at: selectionTime, isManual: request.isManual, permission: permission)
         }
     }
 
@@ -402,13 +434,71 @@ public final class AppModel {
         return preferred.timeOfDay == .evening && !isAssigned(preferred) ? Slot(.day, weather) : preferred
     }
 
-    private func apply(_ weather: SavedWeather, at time: Date, permission: SwitchPermission) async {
+    private func updateCameraMonitoring() {
+        let enabled = mode == .auto && deferWhileCameraInUse
+        guard enabled != monitorsCamera else { return }
+        monitorsCamera = enabled
+        osQueue.async { [camera, weak self] in
+            if enabled {
+                camera.start { Task { @MainActor in self?.cameraChanged() } }
+            } else {
+                camera.stop()
+            }
+        }
+    }
+
+    private func cameraChanged() {
+        guard isWaitingForCamera else { return }
+        cameraHold = .waiting
+        reviewCamera()
+    }
+
+    private func reviewCamera() {
+        cameraReview?.cancel()
+        cameraReview = Task {
+            // 取り消した後に読むと、終えた監視の通知を登録し直してしまう。
+            guard !Task.isCancelled else { return }
+            let inUse = await onOSQueue { [camera] _ in camera.isInUse() }
+            if !inUse, !Task.isCancelled { await cameraStopDelay() }
+            guard !Task.isCancelled else { return }
+            cameraReview = nil
+            if !inUse {
+                cameraHold = .finished
+                request(.init(fetchWeather: false))
+            }
+        }
+    }
+
+    private func releaseCameraHold() {
+        cameraHold = .none
+        cameraReview?.cancel()
+        cameraReview = nil
+    }
+
+    private func holdForCamera() async -> Bool {
+        guard monitorsCamera else { return false }
+        if cameraHold != .waiting {
+            let inUse = await onOSQueue { [camera] _ in camera.isInUse() }
+            guard monitorsCamera, !Task.isCancelled else { return false }
+            if inUse { cameraHold = .waiting }
+        }
+        guard cameraHold == .waiting else { return false }
+        // 保留にする前に止まった通知は捨てているので、ここでも見直す。
+        if cameraReview == nil { reviewCamera() }
+        return true
+    }
+
+    private func apply(
+        _ weather: SavedWeather, at time: Date, isManual: Bool, permission: SwitchPermission
+    ) async {
         let slot = slot(for: weather.kind, at: time)
         guard let bookmark = bookmarks[slot] else { return }
         waitingForOS = true
         defer { waitingForOS = false }
         let thumbnail = await onOSQueue { $0.verify(bookmark) }
         update(slot, checked: bookmark, thumbnail: thumbnail)
+        if !isManual, await holdForCamera() { return }
+        releaseCameraHold()
         guard let thumbnail else { return }
         let selection = Selection(
             slot: slot, thumbnail: thumbnail, weather: weather.kind,
@@ -429,6 +519,10 @@ public final class AppModel {
 
     func waitForSwitches() async {
         while let task = switchTask { await task.value }
+    }
+
+    func waitForCameraReview() async {
+        await cameraReview?.value
     }
 
     /// 点検を待つ間に割り当てが変わっていたら、古い写真の結果なので捨てる。
