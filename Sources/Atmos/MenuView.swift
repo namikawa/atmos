@@ -22,13 +22,19 @@ struct MenuView: View {
             if let selection = model.selection {
                 HStack {
                     Thumbnail(image: selection.thumbnail)
-                    VStack(alignment: .leading) {
+                    VStack(alignment: .leading, spacing: 0) {
                         Text(selection.slot.name)
                             .fixedSize(horizontal: false, vertical: true)
-                        Text("天気  \(selection.weather.name)")
+                        HStack(alignment: .firstTextBaseline) {
+                            Text("天気  \(selection.weather.name)")
+                            weatherSource
+                        }
                         Text("\(selection.succeededAt.tokyoDateAndTime) 取得")
                     }
                 }
+            } else if model.nextSwitch(after: model.scheduleTime) != nil {
+                // 次の切替にも天気が出るので、まだ反映していなくても出典を添える。
+                weatherSource
             }
             if model.weatherUnavailable && model.mode == .paused {
                 Text("天気を取得できません").foregroundStyle(.secondary)
@@ -78,19 +84,15 @@ struct MenuView: View {
                 Spacer()
                 Button("終了") { NSApp.terminate(nil) }
             }
-            VStack(alignment: .leading) {
-                Text("天気は 3 区分に加工")
-                HStack(spacing: 6) {
-                    Link("Open-Meteo", destination: URL(string: "https://open-meteo.com/")!)
-                    Link("CC BY 4.0", destination: URL(string: "https://creativecommons.org/licenses/by/4.0/")!)
-                    Link("気象庁", destination: URL(string: "https://www.jma.go.jp/")!)
-                }
-            }
-            .font(.caption)
-            .foregroundStyle(.secondary)
         }
         .padding()
         .frame(width: 340)
+    }
+
+    private var weatherSource: some View {
+        Link("Open-Meteo", destination: URL(string: "https://open-meteo.com/")!)
+            .font(.caption)
+            .foregroundStyle(.secondary)
     }
 
     private func showWindow(_ id: String) {

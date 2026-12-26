@@ -64,6 +64,10 @@ struct SettingsView: View {
                 }
                 .padding(.leading, 22)
             }
+            Divider()
+            Text("天気は [Open-Meteo](https://open-meteo.com/)（[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)）と[気象庁](https://www.jma.go.jp/)のデータを 3 区分に加工しています。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
         .padding()
         .frame(width: 460)
