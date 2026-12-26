@@ -1,9 +1,11 @@
 import AtmosCore
+import ServiceManagement
 import SwiftUI
 
 struct SettingsView: View {
     static let windowID = "settings"
     let model: AppModel
+    let loginItem: LoginItem
 
     var body: some View {
         let time = model.scheduleTime
@@ -52,9 +54,22 @@ struct SettingsView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            Toggle(
+                "ログイン時に起動する",
+                isOn: Binding(get: { loginItem.isEnabled }, set: { loginItem.setEnabled($0) }))
+            if loginItem.changeFailed {
+                VStack(alignment: .leading) {
+                    WarningLabel(text: "ログイン時の起動を変更できませんでした")
+                    Button("システム設定を開く") { SMAppService.openSystemSettingsLoginItems() }
+                }
+                .padding(.leading, 22)
+            }
         }
         .padding()
         .frame(width: 460)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            loginItem.refresh()
+        }
     }
 }
 
