@@ -50,6 +50,10 @@ macOS の内蔵画像を使うときや、フォルダを許可しないとき�
 
 時間帯と天気の決め方、macOS とのやり取り、採らなかった案は[設計書](docs/design/auto-video-background/README.md)にある。
 
+## 変更履歴
+
+バージョンごとの変更は [CHANGELOG](CHANGELOG.md) にある。使っているバージョンは、メニューの一番上で確かめられる。
+
 ## ライセンス
 
 MIT License（[LICENSE](LICENSE)）

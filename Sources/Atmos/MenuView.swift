@@ -9,6 +9,12 @@ struct MenuView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text("Atmos").font(.headline)
+                if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+                    Text(version).font(.caption).foregroundStyle(.secondary)
+                }
+            }
             if let reason = model.unavailableReason {
                 WarningLabel(text: reason)
             }
