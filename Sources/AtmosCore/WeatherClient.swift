@@ -12,13 +12,10 @@ struct WeatherResponse: Sendable {
 }
 
 protocol WeatherFetching: Sendable {
-    func fetch(waitForConnectivity: Bool) async -> WeatherResponse
+    func fetch(for prefecture: Prefecture, waitForConnectivity: Bool) async -> WeatherResponse
 }
 
 struct WeatherClient: WeatherFetching {
-    private static let openMeteo = URL(
-        string: "https://api.open-meteo.com/v1/forecast?latitude=35.7&longitude=139.8&current=weather_code")!
-    private static let jma = URL(string: "https://www.jma.go.jp/bosai/jmatile/data/wdist/VPFD/130010.json")!
     private static let maximumResponseSize = 1_000_000
 
     private final class NoRedirects: NSObject, URLSessionTaskDelegate {
@@ -30,13 +27,22 @@ struct WeatherClient: WeatherFetching {
         }
     }
 
+    static func openMeteoURL(for prefecture: Prefecture) -> URL {
+        let query = "latitude=\(prefecture.latitude)&longitude=\(prefecture.longitude)&current=weather_code"
+        return URL(string: "https://api.open-meteo.com/v1/forecast?\(query)")!
+    }
+
+    static func jmaURL(for prefecture: Prefecture) -> URL {
+        URL(string: "https://www.jma.go.jp/bosai/jmatile/data/wdist/VPFD/\(prefecture.jmaAreaCode).json")!
+    }
+
     private enum Reply: Sendable {
         case openMeteo(OpenMeteoResponse?, Date)
         case jma(JMAForecast?)
         case deadline
     }
 
-    func fetch(waitForConnectivity: Bool) async -> WeatherResponse {
+    func fetch(for prefecture: Prefecture, waitForConnectivity: Bool) async -> WeatherResponse {
         if waitForConnectivity, !(await waitForNetwork()) { return WeatherResponse() }
 
         let deadline = ContinuousClock.now + .seconds(10)
@@ -49,11 +55,11 @@ struct WeatherClient: WeatherFetching {
 
         return await withTaskGroup(of: Reply.self) { group in
             group.addTask {
-                let response: OpenMeteoResponse? = await get(Self.openMeteo, session: session)
+                let response: OpenMeteoResponse? = await get(Self.openMeteoURL(for: prefecture), session: session)
                 return ContinuousClock.now < deadline ? .openMeteo(response, .now) : .deadline
             }
             group.addTask {
-                let forecast: JMAForecast? = await get(Self.jma, session: session)
+                let forecast: JMAForecast? = await get(Self.jmaURL(for: prefecture), session: session)
                 return ContinuousClock.now < deadline ? .jma(forecast) : .deadline
             }
             group.addTask {

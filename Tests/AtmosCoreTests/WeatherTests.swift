@@ -14,7 +14,9 @@ struct WeatherTests {
         ("16:54:59", .evening), ("16:55:00", .night),
     ])
     func 日本時間の切替時刻ちょうどで昼夕方夜を判定する(time: String, expected: TimeOfDay) {
-        #expect(SwitchTime.slot(for: .clear, at: SwitchTime.selection(at: date(time))) == Slot(expected, .clear))
+        let at = SwitchTime.selection(at: date(time))
+        let times = SwitchTime.automatic(at: at, in: .tokyo)
+        #expect(SwitchTime.slot(for: .clear, at: at, times: times) == Slot(expected, .clear))
     }
 
     @Test(arguments: [
@@ -28,12 +30,13 @@ struct WeatherTests {
     func 月ごとの定時に夕方と夜へ替わる(month: String, evening: String, night: String) {
         let eveningAt = SwitchTime.selection(at: date(evening, month: month))
         let nightAt = SwitchTime.selection(at: date(night, month: month))
-        #expect(SwitchTime.slot(for: .clear, at: eveningAt.addingTimeInterval(-30 * 60)).timeOfDay == .day)
-        #expect(SwitchTime.slot(for: .clear, at: eveningAt.addingTimeInterval(-1)).timeOfDay == .day)
-        #expect(SwitchTime.slot(for: .clear, at: eveningAt).timeOfDay == .evening)
-        #expect(SwitchTime.slot(for: .clear, at: nightAt.addingTimeInterval(-30 * 60)).timeOfDay == .evening)
-        #expect(SwitchTime.slot(for: .clear, at: nightAt.addingTimeInterval(-1)).timeOfDay == .evening)
-        #expect(SwitchTime.slot(for: .clear, at: nightAt).timeOfDay == .night)
+        let times = SwitchTime.automatic(at: eveningAt, in: .tokyo)
+        #expect(SwitchTime.slot(for: .clear, at: eveningAt.addingTimeInterval(-30 * 60), times: times).timeOfDay == .day)
+        #expect(SwitchTime.slot(for: .clear, at: eveningAt.addingTimeInterval(-1), times: times).timeOfDay == .day)
+        #expect(SwitchTime.slot(for: .clear, at: eveningAt, times: times).timeOfDay == .evening)
+        #expect(SwitchTime.slot(for: .clear, at: nightAt.addingTimeInterval(-30 * 60), times: times).timeOfDay == .evening)
+        #expect(SwitchTime.slot(for: .clear, at: nightAt.addingTimeInterval(-1), times: times).timeOfDay == .evening)
+        #expect(SwitchTime.slot(for: .clear, at: nightAt, times: times).timeOfDay == .night)
     }
 
     @Test func 端末のタイムゾーンに依存せず定時は遅い方を使う() {
@@ -45,7 +48,9 @@ struct WeatherTests {
         let late = date("05:57:00")
         #expect(SwitchTime.selection(at: early, scheduledAt: scheduled) == date("05:55:00"))
         #expect(SwitchTime.selection(at: late, scheduledAt: scheduled) == date("05:57:00"))
-        #expect(SwitchTime.slot(for: .snow, at: SwitchTime.selection(at: early, scheduledAt: scheduled)) == Slot(.day, .snow))
+        let at = SwitchTime.selection(at: early, scheduledAt: scheduled)
+        let times = SwitchTime.automatic(at: at, in: .tokyo)
+        #expect(SwitchTime.slot(for: .snow, at: at, times: times) == Slot(.day, .snow))
     }
 
     @Test(arguments: [
@@ -67,8 +72,8 @@ struct WeatherTests {
             ("15:32:00", .day, .evening), ("23:59:00", .evening, .night),
         ] {
             let at = date(time)
-            #expect(SwitchTime.slot(for: .clear, at: at.addingTimeInterval(-1), custom: times).timeOfDay == before)
-            #expect(SwitchTime.slot(for: .clear, at: at, custom: times).timeOfDay == after)
+            #expect(SwitchTime.slot(for: .clear, at: at.addingTimeInterval(-1), times: times).timeOfDay == before)
+            #expect(SwitchTime.slot(for: .clear, at: at, times: times).timeOfDay == after)
         }
         for (day, evening, night) in [(-1, 1, 2), (0, 1, 1440), (0, 0, 2), (2, 1, 3), (0, 2, 2), (0, 3, 2)] {
             #expect(SwitchTimes(day: day, evening: evening, night: night) == nil)
@@ -128,31 +133,33 @@ struct WeatherTests {
                 {"dateTime":"2026-12-24T15:00:00+09:00","duration":"PT3H"}],"weather":["晴れ","くもり"]}}
                 """.utf8))
         let now = date("11:00:00")
-        #expect(forecast.weather(at: date("12:00:00"), now: now) == .clear)
-        #expect(forecast.weather(at: date("14:59:59"), now: now) == .clear)
-        #expect(forecast.weather(at: date("15:00:00"), now: now) == .cloud)
-        #expect(forecast.weather(at: date("18:00:00"), now: now) == nil)
-        #expect(forecast.weather(at: date("11:00:00"), now: now) == .clear)
-        #expect(forecast.weather(at: date("10:59:59"), now: now) == nil)
+        let areaCode = "130010"
+        #expect(forecast.weather(at: date("12:00:00"), now: now, areaCode: areaCode) == .clear)
+        #expect(forecast.weather(at: date("14:59:59"), now: now, areaCode: areaCode) == .clear)
+        #expect(forecast.weather(at: date("15:00:00"), now: now, areaCode: areaCode) == .cloud)
+        #expect(forecast.weather(at: date("18:00:00"), now: now, areaCode: areaCode) == nil)
+        #expect(forecast.weather(at: date("11:00:00"), now: now, areaCode: areaCode) == .clear)
+        #expect(forecast.weather(at: date("10:59:59"), now: now, areaCode: areaCode) == nil)
     }
 
     @Test(arguments: [
-        ("130010", "PT3H", ["雪"], 300, true),
-        ("130010", "PT3H", ["雪"], 301, false),
-        ("130010", "PT3H", ["雪"], -53999, true),
-        ("130010", "PT3H", ["雪"], -54000, false),
-        ("130010", "PT3H", ["雪"], -54001, false),
-        ("130020", "PT3H", ["雪"], 0, false),
-        ("130010", "PT3H", [], 0, false),
-        ("130010", "PT1H", ["雪"], 0, false),
-        ("130010", "PT3H", ["不明"], 0, false),
+        ("130010", "130010", "PT3H", ["雪"], 300, true),
+        ("130010", "130010", "PT3H", ["雪"], 301, false),
+        ("130010", "130010", "PT3H", ["雪"], -53999, true),
+        ("130010", "130010", "PT3H", ["雪"], -54000, false),
+        ("130010", "130010", "PT3H", ["雪"], -54001, false),
+        ("130010", "130020", "PT3H", ["雪"], 0, false),
+        ("130010", "130010", "PT3H", [], 0, false),
+        ("130010", "130010", "PT1H", ["雪"], 0, false),
+        ("130010", "130010", "PT3H", ["不明"], 0, false),
+        ("016010", "016010", "PT3H", ["雪"], 0, true),
+        ("016010", "130010", "PT3H", ["雪"], 0, false),
     ])
-    func 予報の採用条件(area: String, duration: String, weather: [String], offset: Int, accepted: Bool) {
+    func 予報の採用条件(requestedArea: String, area: String, duration: String, weather: [String], offset: Int, accepted: Bool) {
         let now = date("12:00:00")
         let forecast = JMAForecast(
             firstAreaCode: area, reportDateTime: now.addingTimeInterval(Double(offset)),
             areaTimeSeries: .init(timeDefines: [.init(dateTime: now, duration: duration)], weather: weather))
-        #expect((forecast.weather(at: now, now: now) == .snow) == accepted)
-        if !accepted { #expect(forecast.weather(at: now, now: now) == nil) }
+        #expect(forecast.weather(at: now, now: now, areaCode: requestedArea) == (accepted ? .snow : nil))
     }
 }

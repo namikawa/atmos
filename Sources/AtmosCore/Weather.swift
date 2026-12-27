@@ -55,16 +55,12 @@ public enum SwitchTime {
         return calendar
     }()
 
-    // 東京の日の入りの月別中央値をもとに、会議の開始と重なりにくい定時にそろえた。
-    private static let automatic = [
-        (15 * 60 + 55, 17 * 60 + 25), (16 * 60 + 25, 17 * 60 + 55), (16 * 60 + 55, 18 * 60 + 25),
-        (17 * 60 + 25, 18 * 60 + 55), (17 * 60 + 55, 19 * 60 + 25), (17 * 60 + 55, 19 * 60 + 25),
-        (17 * 60 + 55, 19 * 60 + 25), (17 * 60 + 25, 18 * 60 + 55), (16 * 60 + 55, 18 * 60 + 25),
-        (16 * 60 + 25, 17 * 60 + 55), (15 * 60 + 55, 17 * 60 + 25), (15 * 60 + 25, 16 * 60 + 55),
-    ].map { SwitchTimes(day: 5 * 60 + 55, evening: $0.0, night: $0.1)! }
-
-    static func automatic(at time: Date) -> SwitchTimes {
-        automatic[tokyo.component(.month, from: time) - 1]
+    static func automatic(at time: Date, in prefecture: Prefecture) -> SwitchTimes {
+        let month = tokyo.component(.month, from: time)
+        let beforeSunset = prefecture.sunsetMinutes[month - 1] - 60
+        // 会議の開始前に切り替えるため、30 分単位で切り上げて 5 分を引く。
+        let evening = (beforeSunset + 29) / 30 * 30 - 5
+        return SwitchTimes(day: 5 * 60 + 55, evening: evening, night: evening + 90)!
     }
 
     public static func minute(at time: Date) -> Int {
@@ -80,25 +76,25 @@ public enum SwitchTime {
         max(now, scheduledAt ?? now)
     }
 
-    static func slot(for weather: WeatherKind, at selection: Date, custom: SwitchTimes? = nil) -> Slot {
-        let times = custom ?? automatic(at: selection)
+    static func slot(for weather: WeatherKind, at selection: Date, times: SwitchTimes) -> Slot {
         let time = minute(at: selection)
         if time < times.day || time >= times.night { return Slot(.night, weather) }
         if time >= times.evening { return Slot(.evening, weather) }
         return Slot(.day, weather)
     }
 
-    static func boundaries(after time: Date, custom: SwitchTimes?) -> [Date] {
+    static func boundaries(after time: Date, timesOn: (Date) -> SwitchTimes) -> [Date] {
         let tomorrow = tokyo.date(byAdding: .day, value: 1, to: time)!
         return [time, tomorrow].flatMap { day in
-            let times = custom ?? automatic(at: day)
+            let times = timesOn(day)
             return TimeOfDay.allCases.map { date(for: times[$0], on: day) }
         }.filter { $0 > time }
     }
 
     static func next(after now: Date, custom: SwitchTimes? = nil) -> Date {
         let weatherCheck = nextWeatherCheck(after: now)
-        guard let custom, let boundary = boundaries(after: now, custom: custom).first else { return weatherCheck }
+        guard let custom, let boundary = boundaries(after: now, timesOn: { _ in custom }).first
+        else { return weatherCheck }
         return min(weatherCheck, boundary)
     }
 
@@ -166,10 +162,10 @@ struct JMAForecast: Decodable, Sendable {
     let reportDateTime: Date
     let areaTimeSeries: Series
 
-    func weather(at selection: Date, now: Date) -> Weather? {
+    func weather(at selection: Date, now: Date, areaCode: String) -> Weather? {
         let frames = areaTimeSeries.timeDefines
         let age = now.timeIntervalSince(reportDateTime)
-        guard firstAreaCode == "130010", (-5 * 60..<15 * 3600).contains(age),
+        guard firstAreaCode == areaCode, (-5 * 60..<15 * 3600).contains(age),
             frames.count == areaTimeSeries.weather.count,
             frames.allSatisfy({ $0.duration == "PT3H" })
         else { return nil }
