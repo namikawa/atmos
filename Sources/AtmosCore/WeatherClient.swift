@@ -19,6 +19,16 @@ struct WeatherClient: WeatherFetching {
     private static let openMeteo = URL(
         string: "https://api.open-meteo.com/v1/forecast?latitude=35.7&longitude=139.8&current=weather_code")!
     private static let jma = URL(string: "https://www.jma.go.jp/bosai/jmatile/data/wdist/VPFD/130010.json")!
+    private static let maximumResponseSize = 1_000_000
+
+    private final class NoRedirects: NSObject, URLSessionTaskDelegate {
+        func urlSession(
+            _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest
+        ) async -> URLRequest? {
+            nil
+        }
+    }
 
     private enum Reply: Sendable {
         case openMeteo(OpenMeteoResponse?, Date)
@@ -69,10 +79,27 @@ struct WeatherClient: WeatherFetching {
         }
     }
 
-    private func get<T: Decodable>(_ url: URL, session: URLSession) async -> T? {
-        guard let (data, response) = try? await session.data(from: url),
-            let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode)
-        else { return nil }
+    func get<T: Decodable>(_ url: URL, session: URLSession) async -> T? {
+        guard let (bytes, response) = try? await session.bytes(from: url, delegate: NoRedirects()) else { return nil }
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            bytes.task.cancel()
+            return nil
+        }
+
+        var data = Data()
+        do {
+            for try await byte in bytes {
+                guard data.count < Self.maximumResponseSize else {
+                    bytes.task.cancel()
+                    return nil
+                }
+                data.append(byte)
+            }
+        } catch {
+            bytes.task.cancel()
+            return nil
+        }
+
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         decoder.dateDecodingStrategy = .iso8601
