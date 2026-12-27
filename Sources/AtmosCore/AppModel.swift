@@ -41,6 +41,7 @@ public final class AppModel {
     private let store: AssignmentStore
     private let service: BackgroundService
     private let registration: BackgroundRegistration
+    private let prefecture = Prefecture.tokyo
     private let weatherClient: any WeatherFetching
     private let camera: any CameraMonitoring
     private let cameraStopDelay: @MainActor () async -> Void
@@ -137,13 +138,13 @@ public final class AppModel {
     public var scheduleTime: Date { max(now(), warningTime) }
 
     public func switchTimes(at time: Date) -> SwitchTimes {
-        customSwitchTimes ?? SwitchTime.automatic(at: time)
+        customSwitchTimes ?? SwitchTime.automatic(at: time, in: prefecture)
     }
 
     public func nextSwitch(after time: Date) -> (at: Date, slot: Slot)? {
         guard mode == .auto, let lastWeather else { return nil }
         let current = slot(for: lastWeather.kind, at: time)
-        for at in SwitchTime.boundaries(after: time, custom: customSwitchTimes) {
+        for at in SwitchTime.boundaries(after: time, timesOn: switchTimes(at:)) {
             let next = slot(for: lastWeather.kind, at: at)
             if next != current { return (at, next) }
         }
@@ -156,7 +157,7 @@ public final class AppModel {
 
     public func startCustomSwitchTimes() {
         guard customSwitchTimes == nil else { return }
-        saveSwitchTimes(SwitchTime.automatic(at: now()), apply: false)
+        saveSwitchTimes(switchTimes(at: now()), apply: false)
     }
 
     public func setSwitchTime(_ period: TimeOfDay, minute: Int) {
@@ -310,12 +311,13 @@ public final class AppModel {
                 isManual: request.isManual, permission: permission)
         }
         guard request.fetchWeather, !Task.isCancelled else { return }
-        let response = await weatherClient.fetch(waitForConnectivity: request.useSavedFirst)
+        let response = await weatherClient.fetch(for: prefecture, waitForConnectivity: request.useSavedFirst)
         guard !Task.isCancelled else { return }
 
         let time = now()
         let selectionTime = SwitchTime.selection(at: time, scheduledAt: request.scheduledAt)
-        let forecast = response.forecast?.weather(at: selectionTime.addingTimeInterval(5 * 60), now: time)
+        let forecast = response.forecast?.weather(
+            at: selectionTime.addingTimeInterval(5 * 60), now: time, areaCode: prefecture.jmaAreaCode)
         jmaUnavailable = forecast == nil
         finishedWeatherFetch = true
         if let observation = response.observation {
@@ -430,7 +432,7 @@ public final class AppModel {
     }
 
     private func slot(for weather: WeatherKind, at time: Date) -> Slot {
-        let preferred = SwitchTime.slot(for: weather, at: time, custom: customSwitchTimes)
+        let preferred = SwitchTime.slot(for: weather, at: time, times: switchTimes(at: time))
         return preferred.timeOfDay == .evening && !isAssigned(preferred) ? Slot(.day, weather) : preferred
     }
 

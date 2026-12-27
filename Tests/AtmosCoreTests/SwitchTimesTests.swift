@@ -8,9 +8,9 @@ import Testing
 private actor CountingWeather: WeatherFetching {
     private(set) var count = 0
 
-    func fetch(waitForConnectivity: Bool) async -> WeatherResponse {
+    func fetch(for prefecture: Prefecture, waitForConnectivity: Bool) async -> WeatherResponse {
         count += 1
-        return await TestWeather().fetch(waitForConnectivity: waitForConnectivity)
+        return await TestWeather().fetch(for: prefecture, waitForConnectivity: waitForConnectivity)
     }
 }
 
@@ -112,7 +112,7 @@ extension AppModelTests {
 
         model.startCustomSwitchTimes()
         await model.waitForSwitches()
-        #expect(store.customSwitchTimes == SwitchTime.automatic(at: time))
+        #expect(store.customSwitchTimes == SwitchTime.automatic(at: time, in: .tokyo))
         #expect(gateway.writes.isEmpty)
         #expect(model.nextScheduledAt == (auto ? date("15:55:00") : nil))
 
@@ -180,7 +180,8 @@ extension AppModelTests {
         let store = AssignmentStore(defaults: defaults)
         store.mode = .auto
         store.lastWeather = .init(kind: .clear, succeededAt: time)
-        #expect(SwitchTime.boundaries(after: time, custom: nil) == [
+        let boundaries = SwitchTime.boundaries(after: time) { SwitchTime.automatic(at: $0, in: .tokyo) }
+        #expect(boundaries == [
             date("05:55:00", day: "01"), date("15:25:00", day: "01"), date("16:55:00", day: "01"),
         ])
         let model = makeModel(completeAssignments)

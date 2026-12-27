@@ -13,7 +13,7 @@ struct TestWeather: WeatherFetching {
     var current: CurrentWeather? = .clear
     var forecast: JMAForecast?
 
-    func fetch(waitForConnectivity: Bool) async -> WeatherResponse {
+    func fetch(for prefecture: Prefecture, waitForConnectivity: Bool) async -> WeatherResponse {
         .init(observation: current.map { .init(weather: $0, receivedAt: date("12:00:00")) }, forecast: forecast)
     }
 }
@@ -33,7 +33,7 @@ final class ControlledWeather: WeatherFetching {
     var calls: AsyncStream<Call> { stream.stream }
     private(set) var count = 0
 
-    func fetch(waitForConnectivity: Bool) async -> WeatherResponse {
+    func fetch(for prefecture: Prefecture, waitForConnectivity: Bool) async -> WeatherResponse {
         count += 1
         return await withCheckedContinuation {
             stream.continuation.yield(Call(waitsForConnectivity: waitForConnectivity, reply: $0))
