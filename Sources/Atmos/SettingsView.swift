@@ -68,6 +68,14 @@ struct SettingsView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            Toggle(isOn: Binding(get: { model.slowTransition }, set: { model.setSlowTransition($0) })) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("ゆっくり切り替える")
+                    Text("カメラの使用中に写真が替わるとき、8 秒かけて替えます。\n「写真の割り当て」で画像ファイルを登録し、フォルダを許可するまでは、通常の速さで替わります。")
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
             Toggle(
                 "ログイン時に起動する",
                 isOn: Binding(get: { loginItem.isEnabled }, set: { loginItem.setEnabled($0) }))
