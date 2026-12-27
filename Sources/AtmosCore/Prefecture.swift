@@ -1,4 +1,4 @@
-public struct Prefecture: Sendable {
+public struct Prefecture: Sendable, Hashable {
     public let code: String
     public let name: String
     public let city: String

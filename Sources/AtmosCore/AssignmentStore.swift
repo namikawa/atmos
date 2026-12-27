@@ -28,6 +28,14 @@ struct AssignmentStore {
         nonmutating set { defaults.set(newValue.rawValue, forKey: "mode") }
     }
 
+    var prefecture: Prefecture {
+        get {
+            guard let code = defaults.object(forKey: "prefectureCode") as? String else { return .tokyo }
+            return Prefecture.all.first { $0.code == code } ?? .tokyo
+        }
+        nonmutating set { defaults.set(newValue.code, forKey: "prefectureCode") }
+    }
+
     var customSwitchTimes: SwitchTimes? {
         get {
             guard let saved = defaults.dictionary(forKey: "customSwitchTimes") as? [String: Int],

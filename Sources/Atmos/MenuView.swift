@@ -23,6 +23,10 @@ struct MenuView: View {
                 HStack {
                     Thumbnail(image: selection.thumbnail)
                     VStack(alignment: .leading, spacing: 0) {
+                        if selection.prefecture != model.prefecture {
+                            Text("前回の反映  \(selection.prefecture.name)")
+                                .foregroundStyle(.secondary)
+                        }
                         Text(selection.slot.name)
                             .fixedSize(horizontal: false, vertical: true)
                         HStack(alignment: .firstTextBaseline) {

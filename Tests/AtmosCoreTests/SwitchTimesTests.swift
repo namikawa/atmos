@@ -71,7 +71,7 @@ extension AppModelTests {
         await model.waitForSwitches()
         let warnings = model.warningMessages
         #expect(model.jmaUnavailable && model.weatherUnavailable == !saved)
-        #expect(warnings.contains { $0.contains(saved ? "2 時間" : "一度も取得") })
+        #expect(warnings.contains { $0.contains(saved ? "2 時間" : "天気を取得できません") })
 
         model.startCustomSwitchTimes()
         model.setSwitchTime(.evening, minute: SwitchTime.minute(at: time))
