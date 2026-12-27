@@ -22,11 +22,29 @@ struct SwitchRequest {
 }
 
 final class SwitchPermission: Sendable {
-    private let allowed = Mutex(true)
+    private struct State {
+        var mayWrite = true
+        var transitionStarted = false
+    }
 
-    var mayWrite: Bool { allowed.withLock { $0 } }
+    private let state = Mutex(State())
+
+    var mayWrite: Bool { state.withLock { $0.mayWrite } }
+    var transitionStarted: Bool { state.withLock { $0.transitionStarted } }
+
+    func beginTransitionStep() -> Bool {
+        state.withLock {
+            guard $0.mayWrite else { return false }
+            $0.transitionStarted = true
+            return true
+        }
+    }
+
+    func finishTransition() {
+        state.withLock { $0.transitionStarted = false }
+    }
 
     func stop() {
-        allowed.withLock { $0 = false }
+        state.withLock { $0.mayWrite = false }
     }
 }

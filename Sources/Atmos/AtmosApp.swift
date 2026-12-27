@@ -27,6 +27,11 @@ struct AtmosApp: App {
         NotificationCenter.default.addObserver(forName: .NSSystemClockDidChange, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { model.clockChanged() }
         }
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { model.terminate() }
+        }
         model.start()
     }
 

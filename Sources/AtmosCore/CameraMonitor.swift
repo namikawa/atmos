@@ -15,7 +15,7 @@ final class CameraMonitor: CameraMonitoring, @unchecked Sendable {
 
     private let onChange = Mutex<(@Sendable () -> Void)?>(nil)
     /// 直列キューだけで読み書きする。
-    private var listening: Set<CMIOObjectID> = []
+    private(set) var listening: Set<CMIOObjectID> = []
 
     // ブロックを渡す窓口は、Swift から登録すると解除しても通知が止まらない。
     private static let listener: CMIOObjectPropertyListenerProc = { _, _, _, monitor in
@@ -41,8 +41,10 @@ final class CameraMonitor: CameraMonitoring, @unchecked Sendable {
     }
 
     func isInUse() -> Bool {
-        // 読んだ直後の変化も受け取れるよう、読む前に通知を登録する。
-        listenToDevices().contains { device in
+        // 監視中は読んだ直後の変化も受け取れるよう、読む前に通知を登録する。
+        let monitored = onChange.withLock { $0 != nil }
+        let current = monitored ? listenToDevices() : (devices() ?? [])
+        return current.contains { device in
             var address = Self.address(of: device)
             var running: UInt32 = 0
             var used: UInt32 = 0

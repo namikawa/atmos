@@ -28,6 +28,7 @@ public final class AppModel {
     public private(set) var prefecture: Prefecture
     public private(set) var customSwitchTimes: SwitchTimes?
     public private(set) var deferWhileCameraInUse: Bool
+    public private(set) var slowTransition: Bool
     public private(set) var selection: Selection?
     public private(set) var jmaUnavailable = false
     public private(set) var thumbnails: [Slot: CGImage] = [:]
@@ -46,6 +47,8 @@ public final class AppModel {
     private let weatherClient: any WeatherFetching
     private let camera: any CameraMonitoring
     private let cameraStopDelay: @MainActor () async -> Void
+    private let transitionDelay: @MainActor (ContinuousClock.Instant) async -> Void
+    private let prepareTransition: @Sendable (BackgroundService, Data, Data, BackgroundRegistration) -> [MeetingApp: [Data]]
     private let now: @Sendable () -> Date
     private let tracksClock: Bool
     private var lastWeather: SavedWeather?
@@ -61,6 +64,7 @@ public final class AppModel {
     @ObservationIgnored private var switchTask: Task<Void, Never>?
     @ObservationIgnored private var pending: SwitchRequest?
     @ObservationIgnored private var permission: SwitchPermission?
+    @ObservationIgnored private var transitionTarget: (bookmark: Data, apps: [MeetingApp])?
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private(set) var nextScheduledAt: Date?
 
@@ -77,7 +81,13 @@ public final class AppModel {
         settings: BackgroundSettings, defaults: UserDefaults, weatherClient: any WeatherFetching,
         now: @escaping @Sendable () -> Date = { .now }, tracksClock: Bool = false,
         registration: BackgroundRegistration = .system, camera: any CameraMonitoring = CameraMonitor(),
-        cameraStopDelay: @escaping @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(3)) }
+        cameraStopDelay: @escaping @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(3)) },
+        transitionDelay: @escaping @MainActor (ContinuousClock.Instant) async -> Void = {
+            try? await Task.sleep(until: $0 + .milliseconds(800), tolerance: .zero, clock: .continuous)
+        },
+        prepareTransition: @escaping @Sendable (BackgroundService, Data, Data, BackgroundRegistration) -> [MeetingApp: [Data]] = {
+            $0.prepareTransition(to: $1, folderBookmark: $2, registration: $3)
+        }
     ) {
         let store = AssignmentStore(defaults: defaults)
         self.store = store
@@ -86,6 +96,8 @@ public final class AppModel {
         self.weatherClient = weatherClient
         self.camera = camera
         self.cameraStopDelay = cameraStopDelay
+        self.transitionDelay = transitionDelay
+        self.prepareTransition = prepareTransition
         self.now = now
         self.tracksClock = tracksClock
         bookmarks = store.load()
@@ -93,6 +105,7 @@ public final class AppModel {
         prefecture = store.prefecture
         customSwitchTimes = store.customSwitchTimes
         deferWhileCameraInUse = store.deferWhileCameraInUse
+        slowTransition = store.slowTransition
         lastWeather = store.lastWeather
         warningTime = now()
     }
@@ -211,6 +224,11 @@ public final class AppModel {
         }
     }
 
+    public func setSlowTransition(_ enabled: Bool) {
+        slowTransition = enabled
+        store.slowTransition = enabled
+    }
+
     public func start() {
         clockChanged()
         updateCameraMonitoring()
@@ -236,6 +254,23 @@ public final class AppModel {
         releaseCameraHold()
         updateCameraMonitoring()
         clockChanged()
+    }
+
+    public func terminate() {
+        let deadline = DispatchTime.now() + .seconds(2)
+        pending = nil
+        permission?.stop()
+        switchTask?.cancel()
+        guard permission?.transitionStarted == true, let target = transitionTarget else { return }
+        // 終了手続きの間はメインスレッドの処理が進まないので、直列キューに直接積む。
+        let finished = DispatchSemaphore(value: 0)
+        osQueue.async { [service] in
+            defer { finished.signal() }
+            for app in target.apps {
+                _ = service.apply(target.bookmark, to: app, mayWrite: { true })
+            }
+        }
+        _ = finished.wait(timeout: deadline)
     }
 
     public func applyNow() {
@@ -476,7 +511,6 @@ public final class AppModel {
     private func reviewCamera() {
         cameraReview?.cancel()
         cameraReview = Task {
-            // 取り消した後に読むと、終えた監視の通知を登録し直してしまう。
             guard !Task.isCancelled else { return }
             let inUse = await onOSQueue { [camera] _ in camera.isInUse() }
             if !inUse, !Task.isCancelled { await cameraStopDelay() }
@@ -518,27 +552,78 @@ public final class AppModel {
         let prefecture = self.prefecture
         let slot = slot(for: weather.kind, at: time)
         guard let bookmark = bookmarks[slot] else { return }
+        let folderBookmark = slowTransition ? store.backgroundFolderBookmark : nil
         waitingForOS = true
         defer { waitingForOS = false }
         let thumbnail = await onOSQueue { $0.verify(bookmark) }
         update(slot, checked: bookmark, thumbnail: thumbnail)
+        // 保留を判断した回は、保留にならなければカメラは使われていない。
+        let checksCameraForHold = !isManual && monitorsCamera
         if !isManual, await holdForCamera() { return }
         releaseCameraHold()
         guard let thumbnail else { return }
         let selection = Selection(
             slot: slot, prefecture: prefecture, thumbnail: thumbnail, weather: weather.kind,
             succeededAt: weather.succeededAt)
+        var frames: [MeetingApp: [Data]] = [:]
+        if let folderBookmark, !checksCameraForHold, !Task.isCancelled,
+            await onOSQueue({ [camera] _ in camera.isInUse() }), !Task.isCancelled
+        {
+            frames = await onOSQueue { [prepareTransition, registration] service in
+                prepareTransition(service, bookmark, folderBookmark, registration)
+            }
+        }
+        guard !Task.isCancelled else { return }
+        let apps = MeetingApp.allCases.filter { frames[$0] != nil }
+        let process = ProcessInfo.processInfo
+        let activity = apps.isEmpty ? nil : process.beginActivity(
+            options: .userInitiatedAllowingIdleSystemSleep, reason: "背景写真の切替")
+        defer {
+            if let activity { process.endActivity(activity) }
+            transitionTarget = nil
+            permission.finishTransition()
+        }
+        if !apps.isEmpty {
+            transitionTarget = (bookmark, apps)
+            await applyTransitionSteps(frames, to: apps, permission: permission)
+        }
+
+        let transitionStarted = permission.transitionStarted
         let now = self.now
         for app in MeetingApp.allCases {
-            guard !Task.isCancelled else { return }
+            // 途中の画像を背景に残さないよう、一時停止の後でも本来の写真を適用する。
+            let finishesTransition = transitionStarted && frames[app] != nil
+            if Task.isCancelled && !finishesTransition { continue }
             let result = await onOSQueue { service in
-                service.apply(bookmark, to: app, mayWrite: { permission.mayWrite })
+                service.apply(bookmark, to: app, mayWrite: { finishesTransition || permission.mayWrite })
                     .map { AppResult(status: $0, checkedAt: now()) }
             }
             if let result {
                 self.selection = selection
                 results[app] = result
             }
+        }
+    }
+
+    private func applyTransitionSteps(
+        _ frames: [MeetingApp: [Data]], to apps: [MeetingApp], permission: SwitchPermission
+    ) async {
+        for index in 0..<9 {
+            guard !Task.isCancelled else { return }
+            let startedAt: ContinuousClock.Instant? = await onOSQueue { service in
+                guard permission.beginTransitionStep() else { return nil }
+                let startedAt = ContinuousClock.now
+                for app in apps {
+                    if let frame = frames[app]?[index] {
+                        _ = service.apply(frame, to: app, mayWrite: { permission.mayWrite })
+                    }
+                }
+                return startedAt
+            }
+            guard let startedAt, !Task.isCancelled else { return }
+            waitingForOS = false
+            await transitionDelay(startedAt)
+            waitingForOS = true
         }
     }
 

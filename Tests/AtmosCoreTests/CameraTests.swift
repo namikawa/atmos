@@ -35,7 +35,6 @@ final class FakeCamera: CameraMonitoring {
     func isInUse() -> Bool {
         #expect(!Thread.isMainThread)
         let (inUse, reads) = state.withLock {
-            #expect($0.monitored)
             $0.reads += 1
             return ($0.inUse, $0.reads)
         }
