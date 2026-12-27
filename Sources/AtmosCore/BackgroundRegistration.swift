@@ -39,6 +39,10 @@ struct BackgroundRegistration: Sendable {
     @concurrent func checkAvailability() async -> Bool { isAvailable() }
 
     @concurrent func restoreAccess(_ bookmark: Data) async -> (@Sendable () -> Void)? {
+        restoreAccessSynchronously(bookmark)
+    }
+
+    func restoreAccessSynchronously(_ bookmark: Data) -> (@Sendable () -> Void)? {
         guard let url = resolveFolder(bookmark), matchesFolder(url), startAccess(url) else { return nil }
         return { stopAccess(url) }
     }
