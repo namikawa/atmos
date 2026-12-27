@@ -16,9 +16,23 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 12) {
             SwitchStatus(model: model, inSettings: true)
             Divider()
+            VStack(alignment: .leading, spacing: 4) {
+                Text("天気と日の入りの場所").font(.headline)
+                Picker("都道府県", selection: Binding(get: { model.prefecture }, set: { model.setPrefecture($0) })) {
+                    ForEach(Prefecture.all, id: \.code) { prefecture in
+                        Text("\(prefecture.name)（\(prefecture.city)）").tag(prefecture)
+                    }
+                }
+                .pickerStyle(.menu)
+                Text(model.customSwitchTimes == nil
+                    ? "都道府県庁所在地の天気と月ごとの日の入りを使います。"
+                    : "選んだ場所は天気だけに使います。指定した時刻は変わりません。")
+                    .foregroundStyle(.secondary)
+            }
+            Divider()
             Text("切り替える時刻（日本時間）").font(.headline)
             Picker("切り替える時刻", selection: custom) {
-                Text("自動（東京の日の入りに合わせる）").tag(false)
+                Text("自動（選んだ場所の日の入りに合わせる）").tag(false)
                 Text("時刻を指定する").tag(true)
             }
             .pickerStyle(.radioGroup)
@@ -83,8 +97,9 @@ struct SwitchStatus: View {
 
     var body: some View {
         let time = model.scheduleTime
+        let status = model.mode == .auto ? "自動切替中" : "一時停止中"
         VStack(alignment: .leading, spacing: 4) {
-            Text(model.mode == .auto ? "自動切替中" : "一時停止中")
+            Text("\(status)（\(model.prefecture.name)）")
             if model.mode == .auto {
                 Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 8, verticalSpacing: 4) {
                     if let next = model.nextSwitch(after: time) {

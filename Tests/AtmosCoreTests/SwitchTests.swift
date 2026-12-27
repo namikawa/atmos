@@ -21,6 +21,7 @@ struct TestWeather: WeatherFetching {
 @MainActor
 final class ControlledWeather: WeatherFetching {
     struct Call: Sendable {
+        let prefecture: Prefecture
         let waitsForConnectivity: Bool
         let reply: CheckedContinuation<WeatherResponse, Never>
 
@@ -36,7 +37,7 @@ final class ControlledWeather: WeatherFetching {
     func fetch(for prefecture: Prefecture, waitForConnectivity: Bool) async -> WeatherResponse {
         count += 1
         return await withCheckedContinuation {
-            stream.continuation.yield(Call(waitsForConnectivity: waitForConnectivity, reply: $0))
+            stream.continuation.yield(Call(prefecture: prefecture, waitsForConnectivity: waitForConnectivity, reply: $0))
         }
     }
 }

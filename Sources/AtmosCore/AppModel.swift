@@ -12,6 +12,7 @@ public final class AppModel {
 
     public struct Selection {
         public let slot: Slot
+        public let prefecture: Prefecture
         public let thumbnail: CGImage
         public let weather: WeatherKind
         public let succeededAt: Date
@@ -24,6 +25,7 @@ public final class AppModel {
 
     public private(set) var unavailableReason: String?
     public private(set) var mode: SwitchMode
+    public private(set) var prefecture: Prefecture
     public private(set) var customSwitchTimes: SwitchTimes?
     public private(set) var deferWhileCameraInUse: Bool
     public private(set) var selection: Selection?
@@ -41,7 +43,6 @@ public final class AppModel {
     private let store: AssignmentStore
     private let service: BackgroundService
     private let registration: BackgroundRegistration
-    private let prefecture = Prefecture.tokyo
     private let weatherClient: any WeatherFetching
     private let camera: any CameraMonitoring
     private let cameraStopDelay: @MainActor () async -> Void
@@ -89,6 +90,7 @@ public final class AppModel {
         self.tracksClock = tracksClock
         bookmarks = store.load()
         mode = store.mode
+        prefecture = store.prefecture
         customSwitchTimes = store.customSwitchTimes
         deferWhileCameraInUse = store.deferWhileCameraInUse
         lastWeather = store.lastWeather
@@ -108,7 +110,7 @@ public final class AppModel {
         if mode == .auto {
             if !requiredPhotosAssigned { messages.append("昼と夜の空いている枠に写真を割り当ててください") }
             if weatherUnavailable {
-                messages.append("天気を一度も取得できていません")
+                messages.append("天気を取得できません")
             } else if let weatherExpiresAt, warningTime >= weatherExpiresAt {
                 messages.append("天気を最後に取得してから 2 時間以上経過しました")
             }
@@ -153,6 +155,19 @@ public final class AppModel {
 
     public func nextWeatherCheck(after time: Date) -> Date? {
         mode == .auto ? SwitchTime.nextWeatherCheck(after: time) : nil
+    }
+
+    public func setPrefecture(_ prefecture: Prefecture) {
+        guard prefecture != self.prefecture else { return }
+        lastWeather = nil
+        store.lastWeather = nil
+        self.prefecture = prefecture
+        store.prefecture = prefecture
+        finishedWeatherFetch = false
+        jmaUnavailable = false
+        releaseCameraHold()
+        clockChanged()
+        if mode == .auto { request(.init()) }
     }
 
     public func startCustomSwitchTimes() {
@@ -309,10 +324,13 @@ public final class AppModel {
             await apply(
                 lastWeather, at: SwitchTime.selection(at: now(), scheduledAt: request.scheduledAt),
                 isManual: request.isManual, permission: permission)
+            // 反映中に場所を変えた場合、天気は次の回に取り直す。
+            guard self.lastWeather != nil else { return }
         }
         guard request.fetchWeather, !Task.isCancelled else { return }
+        let prefecture = self.prefecture
         let response = await weatherClient.fetch(for: prefecture, waitForConnectivity: request.useSavedFirst)
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, self.prefecture == prefecture else { return }
 
         let time = now()
         let selectionTime = SwitchTime.selection(at: time, scheduledAt: request.scheduledAt)
@@ -482,7 +500,11 @@ public final class AppModel {
         if cameraHold != .waiting {
             let inUse = await onOSQueue { [camera] _ in camera.isInUse() }
             guard monitorsCamera, !Task.isCancelled else { return false }
-            if inUse { cameraHold = .waiting }
+            if inUse {
+                // 場所が変わって天気がなければ、この回を見送るだけにする。
+                guard lastWeather != nil else { return true }
+                cameraHold = .waiting
+            }
         }
         guard cameraHold == .waiting else { return false }
         // 保留にする前に止まった通知は捨てているので、ここでも見直す。
@@ -493,6 +515,7 @@ public final class AppModel {
     private func apply(
         _ weather: SavedWeather, at time: Date, isManual: Bool, permission: SwitchPermission
     ) async {
+        let prefecture = self.prefecture
         let slot = slot(for: weather.kind, at: time)
         guard let bookmark = bookmarks[slot] else { return }
         waitingForOS = true
@@ -503,7 +526,7 @@ public final class AppModel {
         releaseCameraHold()
         guard let thumbnail else { return }
         let selection = Selection(
-            slot: slot, thumbnail: thumbnail, weather: weather.kind,
+            slot: slot, prefecture: prefecture, thumbnail: thumbnail, weather: weather.kind,
             succeededAt: weather.succeededAt)
         let now = self.now
         for app in MeetingApp.allCases {
