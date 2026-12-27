@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreImage
 import Foundation
 internal import OSBridge
 import VideoToolbox
@@ -54,10 +55,12 @@ protocol OSGateway: Sendable {
     func value(forKey key: String) throws -> Any?
     func write(_ data: Data?, forKey key: String) throws
     func image(forKey key: String) -> CGImage?
+    func fullSizePhoto(forKey key: String) -> TransitionPhoto?
 }
 
 /// 窓口の直前で、触れてよいキーを絞る。OS への読み書きは必ずここを通す。
 struct BackgroundSettings: Sendable {
+    let appIdentifier: String
     let probeKey: String
     private let gateway: any OSGateway
 
@@ -70,6 +73,7 @@ struct BackgroundSettings: Sendable {
         precondition(
             MeetingApp(rawValue: appIdentifier) == nil && appIdentifier != captureSourceIdentifier,
             "本アプリの識別子に、ほかのアプリの識別子は使えません")
+        self.appIdentifier = appIdentifier
         probeKey = SettingKey.bookmark(appIdentifier)
         self.gateway = gateway
     }
@@ -106,6 +110,10 @@ struct BackgroundSettings: Sendable {
     func probeImage() -> CGImage? {
         gateway.image(forKey: probeKey)
     }
+
+    func probeFullSizePhoto() -> TransitionPhoto? {
+        gateway.fullSizePhoto(forKey: probeKey)
+    }
 }
 
 /// 許可リストを通らずに書き込めないよう、このファイルの外には見せない。
@@ -127,6 +135,15 @@ private struct SystemGateway: OSGateway {
     func image(forKey key: String) -> CGImage? {
         // 写真より小さい寸法を渡すと、縮めた写真ではなく左下の切り取りが返る。
         OSBackgroundDefaults.image(forKey: key, width: 8192, height: 8192).flatMap(makeThumbnail)
+    }
+
+    func fullSizePhoto(forKey key: String) -> TransitionPhoto? {
+        guard let buffer = OSBackgroundDefaults.image(forKey: key, width: 8192, height: 8192) else { return nil }
+        let attachedSpace = CVBufferCopyAttachments(buffer, .shouldPropagate)
+            .flatMap(CVImageBufferCreateColorSpaceFromAttachments)?.takeRetainedValue()
+        guard let colorSpace = attachedSpace ?? CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        return TransitionPhoto(
+            image: CIImage(cvPixelBuffer: buffer, options: [.colorSpace: colorSpace]), colorSpace: colorSpace)
     }
 }
 

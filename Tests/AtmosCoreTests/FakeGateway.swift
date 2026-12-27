@@ -8,6 +8,8 @@ final class FakeGateway: OSGateway, @unchecked Sendable {
     var values: [String: Any] = [:]
     var hasImage = true
     var unavailablePhotos: Set<Data> = []
+    var fullSizePhotos: [Data: TransitionPhoto] = [:]
+    var fileImage: ((Data) -> CGImage?)?
     /// 書いても値が変わらないキー。
     var stuckKeys: Set<String> = []
     var failsToErase = false
@@ -28,12 +30,20 @@ final class FakeGateway: OSGateway, @unchecked Sendable {
     }
 
     func image(forKey key: String) -> CGImage? {
-        guard hasImage, values[key] != nil else { return nil }
-        if let bookmark = values[key] as? Data, unavailablePhotos.contains(bookmark) { return nil }
+        guard hasImage, let value = values[key] else { return nil }
+        if let bookmark = value as? Data {
+            guard !unavailablePhotos.contains(bookmark) else { return nil }
+            if let fileImage { return fileImage(bookmark) }
+        }
         return CGContext(
             data: nil, width: 2, height: 1, bitsPerComponent: 8, bytesPerRow: 0,
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
         )?.makeImage()
+    }
+
+    func fullSizePhoto(forKey key: String) -> TransitionPhoto? {
+        guard hasImage, let bookmark = values[key] as? Data, !unavailablePhotos.contains(bookmark) else { return nil }
+        return fullSizePhotos[bookmark]
     }
 
     func set(_ bundleIdentifier: String, enabled: Any? = nil, bookmark: Any? = nil) {
